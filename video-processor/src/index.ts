@@ -3,18 +3,22 @@ import { Kafka } from 'kafkajs';
 import { Client } from 'pg'; // <-- Replaced Prisma with pg
 import fs from 'fs';
 import path from 'path';
-import { downloadVideo, uploadHlsFolder } from './s3';
+import { loadConfig } from './config';
+import { createS3Client, downloadVideo, uploadHlsFolder } from './s3';
 import { processVideoToHLS } from './transcoder';
 
+// Fails fast, listing every missing variable, before connecting to anything.
+const config = loadConfig();
+const s3 = createS3Client(config.storage);
 
 // Initialize the lightweight Postgres Client
 const db = new Client({
-  connectionString: process.env.DATABASE_URL
+  connectionString: config.databaseUrl
 });
 
 const kafka = new Kafka({
   clientId: 'video-processor-worker',
-  brokers: [process.env.KAFKA_BROKER || 'localhost:9092'],
+  brokers: config.kafkaBrokers,
 });
 
 const consumer = kafka.consumer({ groupId: 'transcoding-group' });
@@ -50,16 +54,16 @@ async function main() {
           const hlsOutputDir = path.join(TEMP_DIR, `hls-${videoData.id}`);
 
           // 1. Download
-          await downloadVideo(fileKey, rawFilePath);
+          await downloadVideo(s3, config.storage.rawBucket, fileKey, rawFilePath);
 
           // 2. Transcode
           await processVideoToHLS(rawFilePath, hlsOutputDir);
 
           // 3. Upload chunks
-          await uploadHlsFolder(hlsOutputDir, videoData.id);
+          await uploadHlsFolder(s3, config.storage.hlsBucket, hlsOutputDir, videoData.id);
 
           // 4. Update Database using raw SQL
-          const hlsUrl = `http://localhost:9000/${process.env.S3_HLS_BUCKET || 'hls-streams'}/${videoData.id}/playlist.m3u8`;
+          const hlsUrl = `http://localhost:9000/${config.storage.hlsBucket}/${videoData.id}/playlist.m3u8`;
           
           await db.query(
             `UPDATE "Video" SET status = 'ready', hls_url = $1 WHERE id = $2`,

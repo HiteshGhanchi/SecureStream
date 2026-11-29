@@ -264,7 +264,7 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
 - [x] Reads `process.env.DATABASE_URL_None` (typo) (F2).
 - [ ] Writes a hard-coded `http://localhost:9000/...` HLS URL (F2).
 - [ ] `Dockerfile.prod` runs `node src/index.js`, which doesn't exist (no build step); `/app/temp` not writable as `node` (F2).
-- [ ] Env var names differ from the backend, with silent defaults (`admin`/`password`, wrong bucket names) (F2).
+- [x] Env var names differ from the backend, with silent defaults (`admin`/`password`, wrong bucket names) (F2).
 - [ ] Not in compose (F2 or F5).
 - [ ] Errors swallowed and offset committed: failed videos stay `uploaded` forever; no retries, DLQ or idempotency (F5).
 - [ ] Rebuilds the raw object key from the title (breaks when titles are editable) (F4/F5).
