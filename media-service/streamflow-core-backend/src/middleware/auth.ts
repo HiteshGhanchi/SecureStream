@@ -35,7 +35,8 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction) 
   }
 
   const token = authHeader.split(' ')[1]
-  logger.info('Authenticating request', { path: req.path, method: req.method, token })
+  // Never log the token itself: anyone with log access could replay it.
+  logger.info('Authenticating request', { path: req.path, method: req.method })
 
   jwt.verify(token, getKey, { algorithms: ['RS256'] }, async (err, decoded) => {
     if (err) {

@@ -251,7 +251,7 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
 - [ ] Duplicate `date`/`server` response headers.
 
 ### media-service / StreamFlow backend (F2 where marked, rest F4)
-- [ ] Full bearer token written to logs (`middleware/auth.ts`) (F2).
+- [x] Full bearer token written to logs (`middleware/auth.ts`) (F2).
 - [ ] A `PrismaClient` per file (3 pools) (F2).
 - [ ] JWT check has no `iss`/`aud` validation (removed in F4).
 - [ ] `upload/complete` trusts a client-supplied `fileKey`; storage key never saved; no size or content-type limit (F4).
