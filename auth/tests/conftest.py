@@ -3,6 +3,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.core.config import settings
 from app.models.db_models import Base
+from app.services import oidc_provider
+
+
+@pytest.fixture(autouse=True)
+def clear_oidc_caches():
+    """Discovery and JWKS caches are module-level; start every test with them empty."""
+    oidc_provider.clear_caches()
+    yield
+    oidc_provider.clear_caches()
 
 
 @pytest.fixture

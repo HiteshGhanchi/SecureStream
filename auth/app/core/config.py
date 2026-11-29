@@ -9,6 +9,10 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     # Base URL the company IdP redirects back to after login (callback lands on /auth/callback).
     oidc_redirect_base_url: str
+    # Calls to company IdPs: timeout per request, and how long discovery and key sets are cached.
+    oidc_http_timeout_seconds: float = 5.0
+    oidc_discovery_ttl_seconds: int = 3600
+    oidc_jwks_ttl_seconds: int = 600
 
 
 settings = Settings()

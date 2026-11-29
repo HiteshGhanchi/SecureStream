@@ -16,6 +16,7 @@ from app.services.auth_service import (
     handle_login_callback,
     handle_refresh,
 )
+from app.services.oidc_provider import IdPTimeoutError, IdPUnavailableError
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -50,7 +51,12 @@ async def login_init(
     login = LoginSecrets.generate(company.id)
     redirect_uri = f"{settings.oidc_redirect_base_url}/auth/callback"
 
-    redirect_url = await build_authorization_url(company, redirect_uri, login)
+    try:
+        redirect_url = await build_authorization_url(company, redirect_uri, login)
+    except IdPTimeoutError as e:
+        raise HTTPException(status_code=504, detail=str(e)) from e
+    except IdPUnavailableError as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
 
     response.set_cookie(
         key=LOGIN_COOKIE,
@@ -89,6 +95,10 @@ async def callback(
         )
     except IdTokenError as e:
         raise HTTPException(status_code=401, detail=str(e)) from e
+    except IdPTimeoutError as e:
+        raise HTTPException(status_code=504, detail=str(e)) from e
+    except IdPUnavailableError as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 

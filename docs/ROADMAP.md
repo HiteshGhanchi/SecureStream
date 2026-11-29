@@ -227,7 +227,7 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
   `claims.validate()` doesn't exist on joserfc's `Token`. Unit tests mock both calls. Fix:
   import the JWKS as a `KeySet`, validate `iss`, `aud`, `exp` with a claims registry, add
   nonce and PKCE, require `email_verified`, key users by `(issuer, sub)`. Marked `KNOWN BUG` in the code.
-- [ ] IdP HTTP errors (token endpoint, discovery) surface as 500; discovery and JWKS are
+- [x] IdP HTTP errors (token endpoint, discovery) surface as 500; discovery and JWKS are
   fetched on every login with no caching or timeout (F2).
 - [ ] Callback returns JSON to the browser instead of redirecting to the app; cookies lack
   `Secure`; `oauth_state` cookie never cleared; no logout; refresh doesn't check the user is active (F3a).

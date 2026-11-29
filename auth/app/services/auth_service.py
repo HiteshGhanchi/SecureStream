@@ -3,12 +3,12 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-import httpx
 import jwt
 from authlib.integrations.httpx_client import AsyncOAuth2Client
 from joserfc import jwt as joserfc_jwt
 from joserfc.errors import JoseError
 from joserfc.jwk import KeySet
+from joserfc.jws import extract_compact
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +22,7 @@ from app.repositories.repository import (
     get_refresh_token_by_jti,
 )
 from app.schemas.auth_schemas import OIDCClaims
+from app.services import oidc_provider
 
 # Asymmetric algorithms only: an IdP must never be able to sign ID tokens with a shared secret.
 ID_TOKEN_ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"]
@@ -51,13 +52,11 @@ class LoginSecrets:
 
 
 async def build_authorization_url(company: Company, redirect_uri: str, login: LoginSecrets) -> str:
-    async with httpx.AsyncClient() as http_client:
-        discovery = await http_client.get(f"{company.oidc_issuer_url}/.well-known/openid-configuration")
-    auth_endpoint = discovery.json()["authorization_endpoint"]
+    metadata = await oidc_provider.get_metadata(company.oidc_issuer_url)
 
     oauth_client = AsyncOAuth2Client(client_id=company.oidc_client_id, code_challenge_method="S256")
     url, _ = oauth_client.create_authorization_url(
-        auth_endpoint,
+        metadata.authorization_endpoint,
         redirect_uri=redirect_uri,
         state=login.state,
         code_verifier=login.code_verifier,
@@ -104,21 +103,27 @@ def verify_id_token(id_token: str, jwks: dict, issuer: str, client_id: str, nonc
     return parsed
 
 
+def _token_kid(id_token: str) -> str | None:
+    try:
+        kid = extract_compact(id_token.encode()).headers().get("kid")
+    except (JoseError, ValueError):
+        return None
+    return kid if isinstance(kid, str) else None
+
+
+def _jwks_has_kid(jwks: dict, kid: str) -> bool:
+    return any(isinstance(key, dict) and key.get("kid") == kid for key in jwks.get("keys", []))
+
+
 async def exchange_code_for_claims(
     company: Company, code: str, redirect_uri: str, nonce: str, code_verifier: str
 ) -> OIDCClaims:
-    async with httpx.AsyncClient() as http_client:
-        discovery_response = await http_client.get(
-            f"{company.oidc_issuer_url}/.well-known/openid-configuration"
-        )
-        discovery = discovery_response.json()
-        # OIDC Discovery 4.3: the advertised issuer must match the one we were configured with.
-        if discovery.get("issuer") != company.oidc_issuer_url:
-            raise IdTokenError("Discovery issuer does not match the configured issuer")
+    metadata = await oidc_provider.get_metadata(company.oidc_issuer_url)
 
-        token_response = await http_client.post(
-            discovery["token_endpoint"],
-            data={
+    try:
+        tokens = await oidc_provider.request_tokens(
+            metadata.token_endpoint,
+            {
                 "grant_type": "authorization_code",
                 "code": code,
                 "redirect_uri": redirect_uri,
@@ -127,13 +132,17 @@ async def exchange_code_for_claims(
                 "code_verifier": code_verifier,
             },
         )
-        token_response.raise_for_status()
-        tokens = token_response.json()
+    except oidc_provider.TokenRequestRejectedError as e:
+        raise IdTokenError(str(e)) from e
+    id_token = tokens["id_token"]
 
-        jwks_response = await http_client.get(discovery["jwks_uri"])
-        jwks = jwks_response.json()
+    jwks = await oidc_provider.get_jwks(metadata.jwks_uri)
+    kid = _token_kid(id_token)
+    if kid is not None and not _jwks_has_kid(jwks, kid):
+        # The IdP rotated its signing key since we cached the set: fetch it once more.
+        jwks = await oidc_provider.get_jwks(metadata.jwks_uri, force_refresh=True)
 
-    return verify_id_token(tokens["id_token"], jwks, company.oidc_issuer_url, company.oidc_client_id, nonce)
+    return verify_id_token(id_token, jwks, company.oidc_issuer_url, company.oidc_client_id, nonce)
 
 
 def create_access_token(user_id: int, company_id: int) -> str:

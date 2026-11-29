@@ -1,0 +1,146 @@
+"""HTTP calls to a company's OIDC identity provider: discovery, JWKS and the token endpoint.
+
+Discovery documents and key sets are cached in process with a TTL, so a login normally makes
+one network call (the token request). Every call has an explicit timeout, and every failure is
+turned into one of the errors below so callers never see raw httpx exceptions.
+"""
+
+import time
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+from app.core.config import settings
+
+
+class IdPUnavailableError(Exception):
+    """The IdP could not be reached or returned something unusable (maps to 502)."""
+
+
+class IdPTimeoutError(IdPUnavailableError):
+    """The IdP did not answer within the timeout (maps to 504)."""
+
+
+class TokenRequestRejectedError(Exception):
+    """The token endpoint refused the authorization code (expired, reused, wrong verifier)."""
+
+
+@dataclass(frozen=True)
+class ProviderMetadata:
+    issuer: str
+    authorization_endpoint: str
+    token_endpoint: str
+    jwks_uri: str
+
+
+class _TTLCache:
+    def __init__(self) -> None:
+        self._entries: dict[str, tuple[float, Any]] = {}
+
+    def get(self, key: str) -> Any | None:
+        entry = self._entries.get(key)
+        if entry is None or entry[0] <= time.monotonic():
+            return None
+        return entry[1]
+
+    def set(self, key: str, value: Any, ttl_seconds: float) -> None:
+        self._entries[key] = (time.monotonic() + ttl_seconds, value)
+
+    def clear(self) -> None:
+        self._entries.clear()
+
+
+_metadata_cache = _TTLCache()
+_jwks_cache = _TTLCache()
+
+
+def clear_caches() -> None:
+    _metadata_cache.clear()
+    _jwks_cache.clear()
+
+
+def _client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=settings.oidc_http_timeout_seconds)
+
+
+async def _get_json(url: str, what: str) -> dict[str, Any]:
+    try:
+        async with _client() as http_client:
+            response = await http_client.get(url)
+        response.raise_for_status()
+        data = response.json()
+    except httpx.TimeoutException as e:
+        raise IdPTimeoutError(f"Identity provider timed out ({what})") from e
+    except (httpx.HTTPError, ValueError) as e:
+        raise IdPUnavailableError(f"Identity provider request failed ({what})") from e
+    if not isinstance(data, dict):
+        raise IdPUnavailableError(f"Identity provider returned a malformed response ({what})")
+    return data
+
+
+async def get_metadata(issuer: str) -> ProviderMetadata:
+    cached = _metadata_cache.get(issuer)
+    if cached is not None:
+        return cached
+
+    data = await _get_json(f"{issuer}/.well-known/openid-configuration", "discovery")
+    # OIDC Discovery 4.3: the advertised issuer must exactly match the configured one.
+    if data.get("issuer") != issuer:
+        raise IdPUnavailableError("Discovery issuer does not match the configured issuer")
+    try:
+        metadata = ProviderMetadata(
+            issuer=data["issuer"],
+            authorization_endpoint=data["authorization_endpoint"],
+            token_endpoint=data["token_endpoint"],
+            jwks_uri=data["jwks_uri"],
+        )
+    except KeyError as e:
+        raise IdPUnavailableError(f"Discovery document is missing {e}") from e
+
+    _metadata_cache.set(issuer, metadata, settings.oidc_discovery_ttl_seconds)
+    return metadata
+
+
+async def get_jwks(jwks_uri: str, force_refresh: bool = False) -> dict[str, Any]:
+    if not force_refresh:
+        cached = _jwks_cache.get(jwks_uri)
+        if cached is not None:
+            return cached
+
+    jwks = await _get_json(jwks_uri, "jwks")
+    if not isinstance(jwks.get("keys"), list):
+        raise IdPUnavailableError("JWKS document has no keys")
+    _jwks_cache.set(jwks_uri, jwks, settings.oidc_jwks_ttl_seconds)
+    return jwks
+
+
+async def request_tokens(token_endpoint: str, data: dict[str, str]) -> dict[str, Any]:
+    try:
+        async with _client() as http_client:
+            response = await http_client.post(token_endpoint, data=data)
+    except httpx.TimeoutException as e:
+        raise IdPTimeoutError("Identity provider timed out (token)") from e
+    except httpx.HTTPError as e:
+        raise IdPUnavailableError("Identity provider request failed (token)") from e
+
+    # RFC 6749 5.2: a refused grant is a 400 with an error code. invalid_client (400 or 401) means
+    # our own client credentials are wrong, which is a server-side misconfiguration, not the user.
+    if response.status_code == 400:
+        try:
+            error = str(response.json().get("error", "unknown_error"))
+        except (ValueError, AttributeError):
+            error = "unknown_error"
+        if error not in ("invalid_client", "unauthorized_client"):
+            raise TokenRequestRejectedError(f"Identity provider rejected the login: {error}")
+        raise IdPUnavailableError(f"Identity provider rejected our client credentials: {error}")
+    if response.is_error:
+        raise IdPUnavailableError(f"Identity provider returned HTTP {response.status_code} (token)")
+
+    try:
+        tokens = response.json()
+    except ValueError as e:
+        raise IdPUnavailableError("Identity provider returned a malformed token response") from e
+    if not isinstance(tokens, dict) or not isinstance(tokens.get("id_token"), str):
+        raise IdPUnavailableError("Token response has no id_token")
+    return tokens
