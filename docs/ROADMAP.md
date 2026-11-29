@@ -261,7 +261,7 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
 - [ ] 3 high npm advisories via the Prisma CLI's `effect` dependency (GHSA-7589-6fvf-x4pw); recheck in F4.
 
 ### video-processor (F2 where marked, rest F5/F6)
-- [ ] Reads `process.env.DATABASE_URL_None` (typo) (F2).
+- [x] Reads `process.env.DATABASE_URL_None` (typo) (F2).
 - [ ] Writes a hard-coded `http://localhost:9000/...` HLS URL (F2).
 - [ ] `Dockerfile.prod` runs `node src/index.js`, which doesn't exist (no build step); `/app/temp` not writable as `node` (F2).
 - [ ] Env var names differ from the backend, with silent defaults (`admin`/`password`, wrong bucket names) (F2).

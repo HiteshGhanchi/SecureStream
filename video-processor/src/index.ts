@@ -9,7 +9,7 @@ import { processVideoToHLS } from './transcoder';
 
 // Initialize the lightweight Postgres Client
 const db = new Client({
-  connectionString: process.env.DATABASE_URL_None
+  connectionString: process.env.DATABASE_URL
 });
 
 const kafka = new Kafka({
