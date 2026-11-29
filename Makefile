@@ -47,9 +47,8 @@ test-integration: ## Integration tests against the compose databases
 	$(COMPOSE) exec -T auth-postgres psql -U postgres -tc \
 		"SELECT 1 FROM pg_database WHERE datname='securestream_auth_test'" | grep -q 1 || \
 		$(COMPOSE) exec -T auth-postgres psql -U postgres -c "CREATE DATABASE securestream_auth_test"
+	# The test fixtures apply the Alembic migrations themselves.
 	cd auth && JWT_SECRET=test DATABASE_URL=$(AUTH_TEST_DB) OIDC_REDIRECT_BASE_URL=http://localhost:8000 \
-		.venv/bin/alembic upgrade head && \
-		JWT_SECRET=test DATABASE_URL=$(AUTH_TEST_DB) OIDC_REDIRECT_BASE_URL=http://localhost:8000 \
 		.venv/bin/pytest -q -m integration
 
 lint: ## Lint and type check every service

@@ -234,7 +234,7 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
 - [ ] HS256 shared secret signs access and refresh tokens (F3a, ADR 0002).
 - [ ] `oidc_client_secret` stored in plain text (F8).
 - [ ] `login-init` 404 reveals which email domains are customers (F8, minor).
-- [ ] Integration tests use `create_all`/`drop_all`, so they don't test migrations (CI does run them up/down/up) (F2).
+- [x] Integration tests use `create_all`/`drop_all`, so they don't test migrations (CI does run them up/down/up) (F2).
 - [ ] `users.manager_id` and `is_master_account` are unused; no role column (F8).
 - [ ] Compose uses an `extra_hosts: localhost` hack so the issuer URL works in the container;
   replace with `KC_HOSTNAME` plus a backchannel URL (F2/F3).
