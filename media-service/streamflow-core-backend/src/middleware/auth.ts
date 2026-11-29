@@ -1,14 +1,9 @@
 import jwt from 'jsonwebtoken'
 import jwksRsa from 'jwks-rsa'
 import { Request, Response, NextFunction } from 'express'
-import { PrismaClient } from '../generated/prisma/client';
-import { PrismaPg } from '@prisma/adapter-pg';
+import { prisma } from '../db'
 import { logger } from '../utils/logger';
 
-const adapter = new PrismaPg({
-  connectionString: process.env.DATABASE_URL!,
-});
-const prisma = new PrismaClient({ adapter });
 
 const jwksClient = jwksRsa({
   jwksUri: `${process.env.KEYCLOAK_URL}/realms/${process.env.KEYCLOAK_REALM}/protocol/openid-connect/certs`,

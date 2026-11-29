@@ -2,15 +2,12 @@ import { Router, Request, Response } from 'express'
 import { PutObjectCommand, S3Client, HeadObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import crypto from 'crypto'
-import { PrismaClient } from '../generated/prisma/client'
-import { PrismaPg } from '@prisma/adapter-pg'
+import { prisma } from '../db'
 import { s3Client, BUCKETS, getPresignEndpoint } from '../config/s3'
 import { logger } from '../utils/logger'
 
 
 const router = Router()
-const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL! })
-const prisma = new PrismaClient({ adapter })
 
 router.post('/init', async (req: Request, res: Response): Promise<void> => {
   try {

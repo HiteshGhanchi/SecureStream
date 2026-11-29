@@ -1,10 +1,7 @@
 import { Router, Request, Response } from 'express';
-import { PrismaClient } from '../generated/prisma/client';
-import { PrismaPg } from '@prisma/adapter-pg';
+import { prisma } from '../db'
 
 const router = Router();
-const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL! });
-const prisma = new PrismaClient({ adapter });
 
 // GET /api/videos - Fetch all videos for the logged-in user
 router.get('/', async (req: Request, res: Response): Promise<void> => {
