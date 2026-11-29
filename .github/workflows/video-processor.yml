@@ -1,0 +1,57 @@
+name: video-processor
+
+on:
+  push:
+    branches: [main]
+    paths: ["video-processor/**", ".github/workflows/video-processor.yml"]
+  pull_request:
+    paths: ["video-processor/**", ".github/workflows/video-processor.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: video-processor-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: video-processor
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: video-processor/package-lock.json
+
+      - run: npm ci --ignore-scripts
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Production image builds
+        run: docker build -f Dockerfile.prod -t video-processor:ci .
+
+      - name: Production image runs
+        run: |
+          # FFmpeg is present and the temp directory is writable by the runtime user.
+          docker run --rm --entrypoint sh video-processor:ci -c \
+            'ffmpeg -version > /dev/null && ffprobe -version > /dev/null && touch /app/temp/probe && test "$(id -u)" != 0'
+          # Without configuration the worker must refuse to start, naming what is missing.
+          if docker run --rm video-processor:ci > out.log 2>&1; then
+            echo "worker started without configuration"; cat out.log; exit 1
+          fi
+          grep -q "Missing required environment variables" out.log
