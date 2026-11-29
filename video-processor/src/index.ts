@@ -4,7 +4,7 @@ import { Client } from 'pg'; // <-- Replaced Prisma with pg
 import fs from 'fs';
 import path from 'path';
 import { loadConfig } from './config';
-import { createS3Client, downloadVideo, uploadHlsFolder } from './s3';
+import { createS3Client, downloadVideo, hlsPlaylistKey, uploadHlsFolder } from './s3';
 import { processVideoToHLS } from './transcoder';
 
 // Fails fast, listing every missing variable, before connecting to anything.
@@ -63,11 +63,12 @@ async function main() {
           await uploadHlsFolder(s3, config.storage.hlsBucket, hlsOutputDir, videoData.id);
 
           // 4. Update Database using raw SQL
-          const hlsUrl = `http://localhost:9000/${config.storage.hlsBucket}/${videoData.id}/playlist.m3u8`;
+          // Stored as a storage key, not a URL (see hlsPlaylistKey).
+          const hlsKey = hlsPlaylistKey(videoData.id);
           
           await db.query(
             `UPDATE "Video" SET status = 'ready', hls_url = $1 WHERE id = $2`,
-            [hlsUrl, videoData.id]
+            [hlsKey, videoData.id]
           );
 
           console.log(`🎉 VIDEO ${videoData.id} IS FULLY PROCESSED AND READY!`);
