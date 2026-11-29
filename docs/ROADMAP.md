@@ -4,7 +4,7 @@ This file is the single source of truth for what we are building, in what order,
 and how we work. Anyone who clones the repo (on any machine, human or tool) should
 be able to pick up the next feature from here without any other context.
 
-Last updated: 2026-11-28 (F0 and F1 done).
+Last updated: 2026-11-29 (F0, F1 and F2 done).
 
 ---
 
@@ -70,8 +70,8 @@ Do them in this order; the "needs" column is the hard dependency.
 |---|---|---|---|
 | F0 | Repo foundation | — | **Done** |
 | F1 | Import StreamFlow code | F0 | **Done** |
-| F2 | Fix known bugs | F1 | Next |
-| F3a | Auth: asymmetric tokens, refresh rotation, logout | F2 | |
+| F2 | Fix known bugs | F1 | **Done** |
+| F3a | Auth: asymmetric tokens, refresh rotation, logout | F2 | Next |
 | F3b | Gateway: routing and trust | F3a | |
 | F4 | Media service | F3b | |
 | F5 | Outbox and hardened processor | F4 | |
@@ -96,7 +96,7 @@ Plain copy from StreamFlow commit `3d081f3` (no history), no behaviour changes. 
 piece landed. Added the `companya` dev tenant, Kafka with topics, SeaweedFS with
 private buckets.
 
-### F2. Fix known bugs
+### F2. Fix known bugs (done)
 Fix the bugs in section 4 marked **F2**, one commit per bug, each with a test or a
 reproduction note. Start with the SSO callback: nothing works end to end without it.
 Also add a CI workflow for `video-processor/` (done: type check, tests, build and a production
@@ -242,7 +242,7 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
 - [x] Integration tests use `create_all`/`drop_all`, so they don't test migrations (CI does run them up/down/up) (F2).
 - [ ] `users.manager_id` and `is_master_account` are unused; no role column (F8).
 - [ ] Compose uses an `extra_hosts: localhost` hack so the issuer URL works in the container;
-  replace with `KC_HOSTNAME` plus a backchannel URL (F2/F3).
+  replace with `KC_HOSTNAME` plus a backchannel URL (F3b, with moving the callback behind the gateway).
 - [ ] Docker image runs the seed and `--reload` on every start (dev only; F13 adds a prod image).
 
 ### API gateway (all F3b)
@@ -270,7 +270,7 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
 - [x] Writes a hard-coded `http://localhost:9000/...` HLS URL (F2). Now writes the playlist's storage key; the column is still named `hls_url` until F4 replaces the schema (rename it to a key column then).
 - [x] `Dockerfile.prod` runs `node src/index.js`, which doesn't exist (no build step); `/app/temp` not writable as `node` (F2).
 - [x] Env var names differ from the backend, with silent defaults (`admin`/`password`, wrong bucket names) (F2).
-- [ ] Not in compose (F2 or F5).
+- [ ] Not in compose (F5: it consumes the old Debezium topic until the outbox exists).
 - [ ] Errors swallowed and offset committed: failed videos stay `uploaded` forever; no retries, DLQ or idempotency (F5).
 - [ ] Rebuilds the raw object key from the title (breaks when titles are editable) (F4/F5).
 - [ ] Only SIGINT handled; Docker sends SIGTERM (F5).
