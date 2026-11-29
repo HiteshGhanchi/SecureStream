@@ -10,6 +10,7 @@ class LoginInitResponse(BaseModel):
 
 
 class OIDCClaims(BaseModel):
+    iss: str
     sub: str
     email: EmailStr
     email_verified: bool = False

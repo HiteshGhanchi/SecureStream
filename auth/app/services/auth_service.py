@@ -1,10 +1,15 @@
+import secrets
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import httpx
 import jwt
 from authlib.integrations.httpx_client import AsyncOAuth2Client
 from joserfc import jwt as joserfc_jwt
+from joserfc.errors import JoseError
+from joserfc.jwk import KeySet
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -13,51 +18,122 @@ from app.repositories.repository import (
     create_refresh_token_record,
     get_company_by_domain,
     get_company_by_id,
-    get_or_create_user,
+    get_or_create_oidc_user,
     get_refresh_token_by_jti,
 )
 from app.schemas.auth_schemas import OIDCClaims
 
+# Asymmetric algorithms only: an IdP must never be able to sign ID tokens with a shared secret.
+ID_TOKEN_ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"]
+ID_TOKEN_LEEWAY_SECONDS = 60
 
-async def build_authorization_url(company: Company, redirect_uri: str, state: str) -> str:
+
+class IdTokenError(Exception):
+    """The IdP returned an ID token that failed verification."""
+
+
+@dataclass(frozen=True)
+class LoginSecrets:
+    """Per-login values kept in the browser between login-init and the callback."""
+
+    state: str
+    nonce: str
+    code_verifier: str
+
+    @classmethod
+    def generate(cls, company_id: int) -> "LoginSecrets":
+        return cls(
+            state=f"{secrets.token_urlsafe(32)}:{company_id}",
+            nonce=secrets.token_urlsafe(32),
+            # RFC 7636: 43 to 128 characters; token_urlsafe(48) gives 64.
+            code_verifier=secrets.token_urlsafe(48),
+        )
+
+
+async def build_authorization_url(company: Company, redirect_uri: str, login: LoginSecrets) -> str:
     async with httpx.AsyncClient() as http_client:
         discovery = await http_client.get(f"{company.oidc_issuer_url}/.well-known/openid-configuration")
     auth_endpoint = discovery.json()["authorization_endpoint"]
 
-    oauth_client = AsyncOAuth2Client(client_id=company.oidc_client_id)
+    oauth_client = AsyncOAuth2Client(client_id=company.oidc_client_id, code_challenge_method="S256")
     url, _ = oauth_client.create_authorization_url(
-        auth_endpoint, redirect_uri=redirect_uri, state=state, scope="openid email profile"
+        auth_endpoint,
+        redirect_uri=redirect_uri,
+        state=login.state,
+        code_verifier=login.code_verifier,
+        nonce=login.nonce,
+        scope="openid email profile",
     )
     return url
 
 
-async def exchange_code_for_claims(company: Company, code: str, redirect_uri: str) -> OIDCClaims:
+def verify_id_token(id_token: str, jwks: dict, issuer: str, client_id: str, nonce: str) -> OIDCClaims:
+    """Verify signature, iss, aud, azp, exp, iat and nonce of an OIDC ID token (OIDC Core 3.1.3.7)."""
+    try:
+        key_set = KeySet.import_key_set(jwks)  # type: ignore[arg-type]
+        token = joserfc_jwt.decode(id_token, key_set, algorithms=ID_TOKEN_ALGORITHMS)
+        registry = joserfc_jwt.JWTClaimsRegistry(
+            leeway=ID_TOKEN_LEEWAY_SECONDS,
+            iss={"essential": True, "value": issuer},
+            aud={"essential": True, "value": client_id},
+            sub={"essential": True},
+            exp={"essential": True},
+            iat={"essential": True},
+            nonce={"essential": True, "value": nonce},
+        )
+        registry.validate(token.claims)
+    except (JoseError, ValueError) as e:
+        raise IdTokenError(f"Invalid ID token: {e}") from e
+
+    claims = token.claims
+    aud = claims["aud"]
+    if isinstance(aud, list) and len(aud) > 1 and claims.get("azp") != client_id:
+        raise IdTokenError("Invalid ID token: azp does not match client")
+
+    try:
+        parsed = OIDCClaims(
+            iss=claims["iss"],
+            sub=claims["sub"],
+            email=claims.get("email"),
+            email_verified=claims.get("email_verified", False),
+        )
+    except ValidationError as e:
+        raise IdTokenError("Invalid ID token: missing or malformed email") from e
+    if not parsed.email_verified:
+        raise IdTokenError("Email address is not verified by the identity provider")
+    return parsed
+
+
+async def exchange_code_for_claims(
+    company: Company, code: str, redirect_uri: str, nonce: str, code_verifier: str
+) -> OIDCClaims:
     async with httpx.AsyncClient() as http_client:
-        discovery = await http_client.get(f"{company.oidc_issuer_url}/.well-known/openid-configuration")
-        token_endpoint = discovery.json()["token_endpoint"]
-        jwks_uri = discovery.json()["jwks_uri"]
+        discovery_response = await http_client.get(
+            f"{company.oidc_issuer_url}/.well-known/openid-configuration"
+        )
+        discovery = discovery_response.json()
+        # OIDC Discovery 4.3: the advertised issuer must match the one we were configured with.
+        if discovery.get("issuer") != company.oidc_issuer_url:
+            raise IdTokenError("Discovery issuer does not match the configured issuer")
 
         token_response = await http_client.post(
-            token_endpoint,
+            discovery["token_endpoint"],
             data={
                 "grant_type": "authorization_code",
                 "code": code,
                 "redirect_uri": redirect_uri,
                 "client_id": company.oidc_client_id,
                 "client_secret": company.oidc_client_secret,
+                "code_verifier": code_verifier,
             },
         )
         token_response.raise_for_status()
         tokens = token_response.json()
 
-        jwks_response = await http_client.get(jwks_uri)
+        jwks_response = await http_client.get(discovery["jwks_uri"])
         jwks = jwks_response.json()
 
-    claims = joserfc_jwt.decode(tokens["id_token"], jwks)
-    # KNOWN BUG (fixed in F2): joserfc Token has no validate(); iss/aud/exp are not checked.
-    claims.validate()  # type: ignore[attr-defined]
-
-    return OIDCClaims(**claims.claims)
+    return verify_id_token(tokens["id_token"], jwks, company.oidc_issuer_url, company.oidc_client_id, nonce)
 
 
 def create_access_token(user_id: int, company_id: int) -> str:
@@ -123,13 +199,13 @@ async def get_company_for_id(db: AsyncSession, company_id: int) -> Company | Non
 
 
 async def handle_login_callback(
-    db: AsyncSession, company_id: int, code: str, redirect_uri: str
+    db: AsyncSession, company_id: int, code: str, redirect_uri: str, nonce: str, code_verifier: str
 ) -> tuple[User, OIDCClaims]:
     """
     Orchestrate the login callback flow:
     1. Load the company by ID
     2. Exchange the authorization code for OIDC claims
-    3. Get or create the user in the database
+    3. Get or create the user, keyed by (issuer, sub)
 
     Returns a tuple of (User, OIDCClaims) on success.
     Raises ValueError or other exceptions if any step fails.
@@ -138,7 +214,10 @@ async def handle_login_callback(
     if company is None:
         raise ValueError(f"Company not found: {company_id}")
 
-    claims = await exchange_code_for_claims(company, code, redirect_uri)
-    user = await get_or_create_user(db, company.id, claims.email)
+    claims = await exchange_code_for_claims(company, code, redirect_uri, nonce, code_verifier)
+    domain = claims.email.rsplit("@", 1)[1].lower()
+    if domain != company.domain.lower():
+        raise IdTokenError("Email domain does not belong to this company")
+    user = await get_or_create_oidc_user(db, company.id, claims.iss, claims.sub, claims.email)
 
     return user, claims

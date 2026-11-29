@@ -7,6 +7,7 @@ from app.repositories.repository import (
     create_refresh_token_record,
     get_company_by_domain,
     get_company_by_id,
+    get_or_create_oidc_user,
     get_or_create_user,
     get_refresh_token_by_jti,
 )
@@ -191,3 +192,67 @@ async def test_revoked_refresh_token_is_readable(db):
     assert result is not None
     assert result.jti == jti
     assert result.revoked is True
+
+
+async def make_company(db, domain: str) -> Company:
+    company = Company(
+        domain=domain,
+        oidc_issuer_url=f"https://issuer.{domain}",
+        oidc_client_id="client",
+        oidc_client_secret="secret",
+    )
+    db.add(company)
+    await db.flush()
+    return company
+
+
+@pytest.mark.asyncio
+async def test_get_or_create_oidc_user_creates_then_finds_by_subject(db):
+    company = await make_company(db, "oidc.com")
+
+    created = await get_or_create_oidc_user(db, company.id, "https://issuer.oidc.com", "sub-1", "a@oidc.com")
+    # Same subject with a changed email is still the same user.
+    found = await get_or_create_oidc_user(db, company.id, "https://issuer.oidc.com", "sub-1", "new@oidc.com")
+
+    assert created.id == found.id
+    assert found.oidc_issuer == "https://issuer.oidc.com"
+    assert found.oidc_subject == "sub-1"
+
+
+@pytest.mark.asyncio
+async def test_get_or_create_oidc_user_links_pre_existing_user_by_email(db):
+    company = await make_company(db, "legacy.com")
+    legacy = await get_or_create_user(db, company.id, "old@legacy.com")
+    assert legacy.oidc_subject is None
+
+    linked = await get_or_create_oidc_user(
+        db, company.id, "https://issuer.legacy.com", "sub-legacy", "old@legacy.com"
+    )
+
+    assert linked.id == legacy.id
+    assert linked.oidc_subject == "sub-legacy"
+
+
+@pytest.mark.asyncio
+async def test_get_or_create_oidc_user_refuses_to_take_over_linked_email(db):
+    company = await make_company(db, "takeover.com")
+    await get_or_create_oidc_user(db, company.id, "https://issuer.takeover.com", "sub-a", "x@takeover.com")
+
+    with pytest.raises(ValueError, match="already linked"):
+        await get_or_create_oidc_user(
+            db, company.id, "https://issuer.takeover.com", "sub-b", "x@takeover.com"
+        )
+
+
+@pytest.mark.asyncio
+async def test_get_or_create_oidc_user_does_not_cross_companies(db):
+    company_a = await make_company(db, "tenant-a.com")
+    company_b = await make_company(db, "tenant-b.com")
+    user_a = await get_or_create_oidc_user(db, company_a.id, "https://shared-idp", "sub-1", "u@tenant-a.com")
+
+    # Two companies sharing one IdP: the same person gets a separate user in each company.
+    user_b = await get_or_create_oidc_user(db, company_b.id, "https://shared-idp", "sub-1", "u@tenant-b.com")
+
+    assert user_b.id != user_a.id
+    assert user_a.company_id == company_a.id
+    assert user_b.company_id == company_b.id

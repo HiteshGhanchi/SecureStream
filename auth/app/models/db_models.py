@@ -26,11 +26,18 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"))
     email: Mapped[str] = mapped_column(String(255))
+    # Stable identity from the company IdP. Null only for users created before F2 that
+    # have not signed in since; they are linked by email on their next login.
+    oidc_issuer: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    oidc_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
     manager_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     is_master_account: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    __table_args__ = (UniqueConstraint("company_id", "email", name="uq_user_company_email"),)
+    __table_args__ = (
+        UniqueConstraint("company_id", "email", name="uq_user_company_email"),
+        UniqueConstraint("company_id", "oidc_issuer", "oidc_subject", name="uq_user_oidc_identity"),
+    )
 
 
 class RefreshToken(Base):

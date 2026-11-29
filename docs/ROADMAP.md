@@ -222,7 +222,7 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
 "Where" is the feature that fixes it.
 
 ### Auth
-- [ ] **SSO callback can never succeed** (F2). `auth_service.py` passes the raw JWKS dict to
+- [x] **SSO callback can never succeed** (F2). `auth_service.py` passes the raw JWKS dict to
   `joserfc.jwt.decode`, which raises `ValueError("Invalid key")` (returned as 404); then
   `claims.validate()` doesn't exist on joserfc's `Token`. Unit tests mock both calls. Fix:
   import the JWKS as a `KeySet`, validate `iss`, `aud`, `exp` with a claims registry, add

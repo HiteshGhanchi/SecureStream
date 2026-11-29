@@ -7,6 +7,8 @@ from app.core.config import settings
 from app.core.db import get_db
 from app.schemas.auth_schemas import LoginInitRequest, LoginInitResponse
 from app.services.auth_service import (
+    IdTokenError,
+    LoginSecrets,
     build_authorization_url,
     create_access_token,
     create_refresh_token,
@@ -16,6 +18,22 @@ from app.services.auth_service import (
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+LOGIN_COOKIE = "oauth_state"
+
+
+def encode_login_cookie(login: LoginSecrets) -> str:
+    # All three parts are url-safe base64 (plus ":<company id>" in the state), so "." never appears.
+    return f"{login.state}.{login.nonce}.{login.code_verifier}"
+
+
+def decode_login_cookie(value: str | None) -> LoginSecrets | None:
+    if value is None:
+        return None
+    parts = value.split(".")
+    if len(parts) != 3 or not all(parts):
+        return None
+    return LoginSecrets(state=parts[0], nonce=parts[1], code_verifier=parts[2])
 
 
 @router.post("/login-init", response_model=LoginInitResponse)
@@ -29,15 +47,14 @@ async def login_init(
         domain = request.email.split("@")[1]
         raise HTTPException(status_code=404, detail=f"No company registered for domain: {domain}")
 
-    random_part = secrets.token_urlsafe(32)
-    state = f"{random_part}:{company.id}"
+    login = LoginSecrets.generate(company.id)
     redirect_uri = f"{settings.oidc_redirect_base_url}/auth/callback"
 
-    redirect_url = await build_authorization_url(company, redirect_uri, state)
+    redirect_url = await build_authorization_url(company, redirect_uri, login)
 
     response.set_cookie(
-        key="oauth_state",
-        value=state,
+        key=LOGIN_COOKIE,
+        value=encode_login_cookie(login),
         httponly=True,
         max_age=600,
         samesite="lax",
@@ -54,8 +71,8 @@ async def callback(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ):
-    cookie_state = request.cookies.get("oauth_state")
-    if cookie_state is None or cookie_state != state:
+    login = decode_login_cookie(request.cookies.get(LOGIN_COOKIE))
+    if login is None or not secrets.compare_digest(login.state, state):
         raise HTTPException(status_code=400, detail="State mismatch or missing")
 
     try:
@@ -67,9 +84,13 @@ async def callback(
     redirect_uri = f"{settings.oidc_redirect_base_url}/auth/callback"
 
     try:
-        user, _ = await handle_login_callback(db, company_id, code, redirect_uri)
+        user, _ = await handle_login_callback(
+            db, company_id, code, redirect_uri, login.nonce, login.code_verifier
+        )
+    except IdTokenError as e:
+        raise HTTPException(status_code=401, detail=str(e)) from e
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
     await db.commit()
 
