@@ -1,9 +1,22 @@
-FROM node:24-alpine
-# Install FFmpeg
-RUN apk add --no-cache ffmpeg
+FROM node:24-alpine AS build
 WORKDIR /app
-COPY package*.json ./
-RUN npm ci --omit=dev
-COPY . .
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY tsconfig.json ./
+COPY src ./src
+RUN npm run build
+
+FROM node:24-alpine AS runtime
+# System FFmpeg; the npm ffmpeg-static binary is not downloaded (install scripts are skipped).
+RUN apk add --no-cache ffmpeg
+ENV NODE_ENV=production \
+    FFMPEG_PATH=/usr/bin/ffmpeg \
+    FFPROBE_PATH=/usr/bin/ffprobe
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+COPY --from=build /app/dist ./dist
+# Scratch space for downloads and HLS output (dist/../temp), writable by the runtime user.
+RUN mkdir -p /app/temp && chown node:node /app/temp
 USER node
-CMD ["node", "src/index.js"]
+CMD ["node", "dist/index.js"]

@@ -4,9 +4,10 @@ const ffprobeInstaller = require('ffprobe-static');
 import fs from 'fs';
 import path from 'path';
 
-// Tell fluent-ffmpeg where to find the static binaries we installed
-ffmpeg.setFfmpegPath(ffmpegInstaller as string);
-ffmpeg.setFfprobePath(ffprobeInstaller.path);
+// The Docker image sets FFMPEG_PATH/FFPROBE_PATH to the system binaries; local dev falls
+// back to the binaries from the npm packages.
+ffmpeg.setFfmpegPath(process.env.FFMPEG_PATH || (ffmpegInstaller as string));
+ffmpeg.setFfprobePath(process.env.FFPROBE_PATH || ffprobeInstaller.path);
 
 export function processVideoToHLS(inputPath: string, outputDir: string): Promise<void> {
   return new Promise((resolve, reject) => {

@@ -30,3 +30,6 @@ src/generated/
 # Local notes
 PROJECT.md
 USER_FLOW.md
+
+# video-processor scratch space (downloads and HLS output)
+video-processor/temp/
