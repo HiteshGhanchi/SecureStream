@@ -99,7 +99,9 @@ private buckets.
 ### F2. Fix known bugs
 Fix the bugs in section 4 marked **F2**, one commit per bug, each with a test or a
 reproduction note. Start with the SSO callback: nothing works end to end without it.
-Also add CI workflows for `frontend/` and `video-processor/` once they build.
+Also add a CI workflow for `video-processor/` (done: type check, tests, build and a production
+image check). The copied frontend is not fixed in F2: it is replaced in F9 (decided 2026-11-29),
+and its CI workflow is added with the new app.
 
 ### F3a. Auth: tokens
 - Access tokens signed RS256 with a `kid`; JWKS at `/auth/.well-known/jwks.json`.
@@ -164,7 +166,10 @@ documented key rotation). Invite users, change roles, deactivate users. CSRF
 protection for cookie-based endpoints.
 
 ### F9. Frontend
-Build on StreamFlow's React app as one product:
+A new app written from scratch (decided 2026-11-29). The StreamFlow app copied into
+`frontend/` in F1 is not built on or copied from; it is deleted when the new app lands.
+Add the frontend CI workflow (lint, type check, tests, build) with the new app.
+The new app covers:
 - Public: landing page (product, plans and pricing, security story), sign in by email
   that starts the SSO flow (no keycloak-js; the app talks to `/auth/*`).
 - App: links and viewer analytics, library (grid, search, filters, status, processing
@@ -274,11 +279,12 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
 - [ ] `fluent-ffmpeg` deprecated; both `ffmpeg-static` and system ffmpeg bundled (F5).
 - [ ] KafkaJS unmaintained since Feb 2023 (F5: switch client).
 
-### frontend (F2 makes it build; F9 rebuilds it)
+### frontend (old StreamFlow app; replaced in F9, so none of these are fixed)
+Won't fix: the whole app is rewritten from scratch in F9 and the old one deleted.
 - [ ] `npm run build` fails with 8 TypeScript errors: imports from `./contexts/` (folder is `context/`),
-  undefined `initializeApp()`, two type-only imports, wrong props in `DashboardPage` and `VideoWatchPage` (F2).
-- [ ] `/api/config` gives the browser `http://keycloak:8080` (container hostname) (F2).
-- [ ] Vite proxy targets `localhost` inside the container (F2).
+  undefined `initializeApp()`, two type-only imports, wrong props in `DashboardPage` and `VideoWatchPage` (won't fix, F9).
+- [ ] `/api/config` gives the browser `http://keycloak:8080` (container hostname) (won't fix: the old backend route goes in F4, the new app talks to `/auth/*`).
+- [ ] Vite proxy targets `localhost` inside the container (won't fix, F9).
 - [ ] Pages (Landing, Dashboard, Watch, Profile) aren't wired into `App.tsx`; Keycloak token never refreshed (F9).
 - [ ] Public HLS bucket in the old setup (fixed by design: buckets are private; playback in F7).
 

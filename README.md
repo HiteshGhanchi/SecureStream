@@ -17,7 +17,7 @@ and a leaked copy can be traced back to the person who leaked it.
 | `media-service/` | Videos, uploads, share links, playback | TypeScript, Express, Prisma | Skeleton (`/health`, `/ready`) until F4 |
 | `media-service/streamflow-core-backend/` | StreamFlow's backend, copied as is | TypeScript, Express, Prisma | Ported into `media-service/src/` in F4, then removed |
 | `video-processor/` | FFmpeg HLS worker (from StreamFlow) | TypeScript, Kafka | Copied as is; fixed in F2, hardened in F5 |
-| `frontend/` | React app (from StreamFlow) | React, Vite, hls.js | Copied as is; does not build until F2 |
+| `frontend/` | Old React app (from StreamFlow) | React, Vite, hls.js | Reference only, does not build; replaced by a new app written from scratch in F9 |
 | `keycloak/` | Dev-only identity provider for sample tenant companies | Keycloak | Realms `companya`, `companyb` |
 | `infra/` | Dev infrastructure config (object storage credentials) | SeaweedFS | Dev only |
 
