@@ -158,3 +158,44 @@ async def test_request_tokens_server_side_problems_are_idp_unavailable(serve, re
 
     with pytest.raises(oidc_provider.IdPUnavailableError):
         await oidc_provider.request_tokens(f"{ISSUER}/token", {})
+
+
+def test_backchannel_url_rewrites_only_matching_prefixes(monkeypatch):
+    monkeypatch.setattr(
+        oidc_provider.settings, "oidc_backchannel_rewrites", {"http://localhost:8080": "http://keycloak:8080"}
+    )
+    rewrite = oidc_provider.backchannel_url
+    assert rewrite("http://localhost:8080/realms/a/protocol/openid-connect/token") == (
+        "http://keycloak:8080/realms/a/protocol/openid-connect/token"
+    )
+    assert rewrite("http://localhost:8080") == "http://keycloak:8080"
+    assert rewrite("http://localhost:80800/x") == "http://localhost:80800/x"
+    assert rewrite("https://login.example.com/x") == "https://login.example.com/x"
+
+
+async def test_discovery_goes_to_the_backchannel_address_but_checks_the_public_issuer(monkeypatch):
+    public = "http://localhost:8080/realms/a"
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(
+            200,
+            json={
+                "issuer": public,
+                "authorization_endpoint": f"{public}/auth",
+                "token_endpoint": f"{public}/token",
+                "jwks_uri": f"{public}/certs",
+            },
+        )
+
+    monkeypatch.setattr(
+        oidc_provider.settings, "oidc_backchannel_rewrites", {"http://localhost:8080": "http://keycloak:8080"}
+    )
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(oidc_provider, "_client", lambda: httpx.AsyncClient(transport=transport))
+
+    metadata = await oidc_provider.get_metadata(public)
+
+    assert seen == ["http://keycloak:8080/realms/a/.well-known/openid-configuration"]
+    assert metadata.authorization_endpoint == f"{public}/auth"  # browsers still get the public URL

@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     oidc_http_timeout_seconds: float = 5.0
     oidc_discovery_ttl_seconds: int = 3600
     oidc_jwks_ttl_seconds: int = 600
+    # Server-to-server calls to an IdP (discovery, JWKS, token) replace these URL prefixes, for
+    # when auth reaches the IdP at a different address than browsers do. Dev compose maps
+    # http://localhost:8080 (Keycloak as the browser sees it) to http://keycloak:8080. Issuer
+    # checks always use the configured, public issuer URL.
+    oidc_backchannel_rewrites: dict[str, str] = {}
 
 
 settings = Settings()

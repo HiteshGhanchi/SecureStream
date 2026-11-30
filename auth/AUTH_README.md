@@ -204,8 +204,14 @@ Required:
 ```dotenv
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/securestream
 JWT_PRIVATE_KEY_PATH=.keys/dev-signing-key.pem
-OIDC_REDIRECT_BASE_URL=http://localhost:8000
+OIDC_REDIRECT_BASE_URL=http://localhost:8001
 ```
+
+`OIDC_REDIRECT_BASE_URL` is the public address the IdP sends the browser back to, which is the
+gateway: auth itself is not published. When auth reaches an IdP at a different address than
+browsers do (in compose, Keycloak is `http://localhost:8080` for browsers and
+`http://keycloak:8080` for auth), `OIDC_BACKCHANNEL_REWRITES` maps one prefix to the other for
+discovery, JWKS and token calls only; issuer checks keep using the public issuer URL.
 
 Do not commit `.env` files, keys or real client secrets.
 

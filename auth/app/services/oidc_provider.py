@@ -60,6 +60,14 @@ def clear_caches() -> None:
     _jwks_cache.clear()
 
 
+def backchannel_url(url: str) -> str:
+    """The address auth uses to reach an IdP URL (see OIDC_BACKCHANNEL_REWRITES)."""
+    for public, internal in settings.oidc_backchannel_rewrites.items():
+        if url == public or url.startswith(public.rstrip("/") + "/"):
+            return internal.rstrip("/") + url[len(public.rstrip("/")) :]
+    return url
+
+
 def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=settings.oidc_http_timeout_seconds)
 
@@ -67,7 +75,7 @@ def _client() -> httpx.AsyncClient:
 async def _get_json(url: str, what: str) -> dict[str, Any]:
     try:
         async with _client() as http_client:
-            response = await http_client.get(url)
+            response = await http_client.get(backchannel_url(url))
         response.raise_for_status()
         data = response.json()
     except httpx.TimeoutException as e:
@@ -118,7 +126,7 @@ async def get_jwks(jwks_uri: str, force_refresh: bool = False) -> dict[str, Any]
 async def request_tokens(token_endpoint: str, data: dict[str, str]) -> dict[str, Any]:
     try:
         async with _client() as http_client:
-            response = await http_client.post(token_endpoint, data=data)
+            response = await http_client.post(backchannel_url(token_endpoint), data=data)
     except httpx.TimeoutException as e:
         raise IdPTimeoutError("Identity provider timed out (token)") from e
     except httpx.HTTPError as e:
