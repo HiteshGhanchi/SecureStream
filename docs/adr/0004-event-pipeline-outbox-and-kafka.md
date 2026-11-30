@@ -39,4 +39,19 @@ Option 3, with Kafka as the broker.
 - Option 4 is technically enough for the transcode queue alone and much cheaper to host; we keep Kafka because playback analytics is a genuine multi-consumer stream. Publishing and consuming stay behind a small interface so the cloud round can swap brokers (SQS, Pub/Sub) or drop to Postgres if hosting cost demands it.
 - Kafka is the heaviest component locally; its memory needs are recorded in DEPLOY_NOTES (F13).
 
+## Implementation notes (F5, 2026-11-30)
+
+- The relay and the results consumer run in one `media-worker` process (same image as the API).
+  One relay instance keeps per-video order; `SKIP LOCKED` makes a second one safe, not ordered.
+- `video.deleted` (written since F4) gets its own topic; nothing consumes it yet. A `video.ready`
+  for a deleted video makes media-service delete the orphaned renditions instead.
+- Processor idempotency: the playlist is uploaded last with its probe results as object metadata;
+  if it exists, a redelivered `video.uploaded` only republishes `video.ready`. Verified by
+  rewinding the consumer group in the running stack: no re-transcoding, no state change.
+- Failures: permanent media problems fail at once; others retry with backoff, then `video.failed`
+  plus `video.dlq` (reason, error, attempts). On SIGTERM the job is cancelled without committing
+  the offset (verified: redelivered and completed after a restart mid-transcode).
+- `max.poll.interval.ms` covers every attempt of the longest transcode; librdkafka heartbeats in
+  the background. Images skip npm install scripts except the client's prebuilt-binary download.
+
 Sources: [Confluent JavaScript client](https://www.confluent.io/blog/introducing-confluent-kafka-javascript/), [Confluent client docs](https://docs.confluent.io/kafka-clients/javascript/current/overview.html).

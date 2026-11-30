@@ -4,7 +4,7 @@ This file is the single source of truth for what we are building, in what order,
 and how we work. Anyone who clones the repo (on any machine, human or tool) should
 be able to pick up the next feature from here without any other context.
 
-Last updated: 2026-11-30 (F0 to F4 done).
+Last updated: 2026-11-30 (F0 to F5 done).
 
 ---
 
@@ -75,8 +75,8 @@ Do them in this order; the "needs" column is the hard dependency.
 | F3a | Auth: asymmetric tokens, refresh rotation, logout | F2 | **Done** |
 | F3b | Gateway: routing and trust | F3a | **Done** |
 | F4 | Media service | F3b | **Done** |
-| F5 | Outbox and hardened processor | F4 | Next |
-| F6 | Adaptive streaming | F5 | |
+| F5 | Outbox and hardened processor | F4 | **Done** |
+| F6 | Adaptive streaming | F5 | Next |
 | F7 | Secure playback and share links | F6 | |
 | F7b | Leak tracing (first to cut if short on time) | F7 | |
 | F8 | Roles, onboarding, admin | F3a | |
@@ -177,7 +177,7 @@ Done, with these changes to the plan (details in `media-service/MEDIA_README.md`
   completion, outbox row, list/search, edit, delete with storage cleanup, and company B getting
   404 on everything of company A.
 
-### F5. Outbox and hardened processor
+### F5. Outbox and hardened processor (done)
 Implement ADR 0004: the relay publishing `outbox` rows (written since F4) and a consumer in
 media-service for processor results. The processor's raw SQL update of the old `"Video"` table no
 longer matches the schema (it was never run in compose); it is replaced by events here, using
@@ -186,6 +186,16 @@ keys), retries with backoff, `video.dlq` with a reason, graceful SIGTERM shutdow
 temp-file cleanup on every path, ffprobe validation, duration stored, status
 `uploaded → processing → ready | failed` reported via events. Use
 `@confluentinc/kafka-javascript` and spawn ffmpeg directly (fluent-ffmpeg is deprecated).
+
+Done (details in `video-processor/PROCESSOR_README.md`, `media-service/MEDIA_README.md` and the
+F5 notes in ADR 0004). The relay and the results consumer run in a `media-worker` process; both
+workers are in compose. Verified in the running stack: a real 1080p clip goes uploaded →
+processing → ready (720p H.264/AAC, 4 s segments); a text file named `.mp4` fails at once with
+a readable reason; SIGTERM mid-transcode is redelivered and completes after restart; rewinding the
+processor's consumer group republishes results without re-transcoding or changing any video.
+Also: the processor's output is already never upscaled, at most 720 lines, H.264 Main (two F6
+bugs below are fixed); F6 keeps the ladder, master playlist and posters. Retrying a failed video
+is not offered yet (the user uploads again).
 
 ### F6. Adaptive streaming
 HLS ladder (360p/720p/1080p, skipping renditions above the source; never upscale),
@@ -323,14 +333,14 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
 - [x] Writes a hard-coded `http://localhost:9000/...` HLS URL (F2). Now writes the playlist's storage key; the column is still named `hls_url` until F4 replaces the schema (rename it to a key column then).
 - [x] `Dockerfile.prod` runs `node src/index.js`, which doesn't exist (no build step); `/app/temp` not writable as `node` (F2).
 - [x] Env var names differ from the backend, with silent defaults (`admin`/`password`, wrong bucket names) (F2).
-- [ ] Not in compose (F5: it consumes the old Debezium topic until the outbox exists).
-- [ ] Errors swallowed and offset committed: failed videos stay `uploaded` forever; no retries, DLQ or idempotency (F5).
-- [ ] Rebuilds the raw object key from the title (breaks when titles are editable) (F4/F5). The `video.uploaded` event now carries `raw_key`; the processor switches to it in F5.
-- [ ] Only SIGINT handled; Docker sends SIGTERM (F5).
-- [ ] Long transcodes exceed the KafkaJS session timeout → rebalances and duplicate work (F5).
-- [ ] `baseline` profile at level 3.0 is too low for 720p; upscales small sources (F6).
-- [ ] `fluent-ffmpeg` deprecated; both `ffmpeg-static` and system ffmpeg bundled (F5).
-- [ ] KafkaJS unmaintained since Feb 2023 (F5: switch client).
+- [x] Not in compose (F5: it consumes the old Debezium topic until the outbox exists).
+- [x] Errors swallowed and offset committed: failed videos stay `uploaded` forever; no retries, DLQ or idempotency (F5).
+- [x] Rebuilds the raw object key from the title (breaks when titles are editable) (F4/F5). Uses `raw_key` and `hls_prefix` from `video.uploaded`.
+- [x] Only SIGINT handled; Docker sends SIGTERM (F5).
+- [x] Long transcodes exceed the KafkaJS session timeout → rebalances and duplicate work (F5).
+- [x] `baseline` profile at level 3.0 is too low for 720p; upscales small sources (F6). Fixed in F5's rewrite: Main profile, never upscaled.
+- [x] `fluent-ffmpeg` deprecated; both `ffmpeg-static` and system ffmpeg bundled (F5).
+- [x] KafkaJS unmaintained since Feb 2023 (F5: switch client).
 
 ### frontend (old StreamFlow app; replaced in F9, so none of these are fixed)
 Won't fix: the whole app is rewritten from scratch in F9 and the old one deleted.
