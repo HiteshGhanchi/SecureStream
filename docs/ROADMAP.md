@@ -4,7 +4,7 @@ This file is the single source of truth for what we are building, in what order,
 and how we work. Anyone who clones the repo (on any machine, human or tool) should
 be able to pick up the next feature from here without any other context.
 
-Last updated: 2026-11-30 (F0 to F5 done).
+Last updated: 2026-11-30 (F0 to F6 done).
 
 ---
 
@@ -76,8 +76,8 @@ Do them in this order; the "needs" column is the hard dependency.
 | F3b | Gateway: routing and trust | F3a | **Done** |
 | F4 | Media service | F3b | **Done** |
 | F5 | Outbox and hardened processor | F4 | **Done** |
-| F6 | Adaptive streaming | F5 | Next |
-| F7 | Secure playback and share links | F6 | |
+| F6 | Adaptive streaming | F5 | **Done** |
+| F7 | Secure playback and share links | F6 | Next |
 | F7b | Leak tracing (first to cut if short on time) | F7 | |
 | F8 | Roles, onboarding, admin | F3a | |
 | F9 | Frontend (product UI) | F7, F8 | |
@@ -197,13 +197,25 @@ Also: the processor's output is already never upscaled, at most 720 lines, H.264
 bugs below are fixed); F6 keeps the ladder, master playlist and posters. Retrying a failed video
 is not offered yet (the user uploads again).
 
-### F6. Adaptive streaming
+### F6. Adaptive streaming (done)
 HLS ladder (360p/720p/1080p, skipping renditions above the source; never upscale),
 aligned keyframes, master playlist, poster/thumbnails, configurable segment length.
 Measure transcode time per minute of video and record it in `docs/RESUME_FACTS.md`.
 
+Done. One FFmpeg run writes the ladder and `master.m3u8`; rungs are chosen by the shorter side
+(portrait works), a source below 360p gets one rendition at its own size. Poster and 320-wide
+thumbnail from a frame 10% in. `SEGMENT_SECONDS` (default 4, max 10). The master playlist is the
+new completion marker. Media stores poster, thumbnail and renditions and returns presigned image
+URLs (thumbnails for the F9 library); no thumbnail sprite sheet for scrubbing (not needed until
+the player wants it). Measured with `video-processor/scripts/benchmark.sh`: 12.2 s (simple) to
+39.2 s (noisy) per minute of 1080p video with the default 2 threads; 4x threads gives only
+1.3-1.45x, so scale with processor instances. Verified in the running stack: a 1080p upload ends
+with three renditions, CODECS/RESOLUTION/BANDWIDTH in the master playlist, images served through
+presigned URLs (403 without or with a tampered signature).
+
 ### F7. Secure playback and share links
-Implement ADR 0005. Private buckets, playback authorised per user and company,
+Implement ADR 0005 (playlists to rewrite: `master.m3u8` and `<rendition>/index.m3u8`, keys under
+`hls/<company>/<video>/`). Private buckets, playback authorised per user and company,
 short-lived URLs. Share links: per-recipient short link, email one-time code,
 viewer token scoped to that link, expiry, view limit, revoke, no download button,
 moving watermark (email + time) in the player, playback heartbeats to Kafka for

@@ -15,7 +15,7 @@ and a leaked copy can be traced back to the person who leaked it.
 | [`auth/`](auth/AUTH_README.md) | Companies, users, SSO broker (OIDC per email domain), RS256 tokens | Python, FastAPI, SQLAlchemy, Alembic | Working |
 | [`api-gateway/`](api-gateway/API_README.md) | Token check, rate limits, routing to auth and media | Python, FastAPI, Redis | Working |
 | [`media-service/`](media-service/MEDIA_README.md) | Videos, uploads, library, outbox relay and result consumer (`media-worker`); share links and playback from F7 | TypeScript, Express, Prisma, Kafka | Working |
-| [`video-processor/`](video-processor/PROCESSOR_README.md) | Kafka worker: validates uploads, transcodes to HLS with FFmpeg | TypeScript, Kafka, FFmpeg | Working (single 720p rendition; ladder in F6) |
+| [`video-processor/`](video-processor/PROCESSOR_README.md) | Kafka worker: validates uploads, transcodes to an HLS ladder (1080p/720p/360p) with poster and thumbnail | TypeScript, Kafka, FFmpeg | Working |
 | `frontend/` | Old React app (from StreamFlow) | React, Vite, hls.js | Reference only, does not build; replaced by a new app written from scratch in F9 |
 | `keycloak/` | Dev-only identity provider for sample tenant companies | Keycloak | Realms `companya`, `companyb` |
 | `infra/` | Dev infrastructure config (object storage credentials) | SeaweedFS | Dev only |
