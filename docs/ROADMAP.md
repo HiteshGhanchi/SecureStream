@@ -4,7 +4,7 @@ This file is the single source of truth for what we are building, in what order,
 and how we work. Anyone who clones the repo (on any machine, human or tool) should
 be able to pick up the next feature from here without any other context.
 
-Last updated: 2026-11-30 (F0 to F3a done).
+Last updated: 2026-11-30 (F0 to F3b done).
 
 ---
 
@@ -60,6 +60,7 @@ Decisions behind this are in [`docs/adr/`](adr/):
 | [0004](adr/0004-event-pipeline-outbox-and-kafka.md) | Transactional outbox + small relay to Kafka; no Debezium; processor never touches a database |
 | [0005](adr/0005-playback-security.md) | media-service serves playlists rewritten with short-lived presigned segment URLs; playback token in the query string |
 | [0006](adr/0006-billing-placement-and-provider.md) | Billing lives in `auth`; Paddle behind a provider interface |
+| [0007](adr/0007-gateway-rate-limits.md) | Rate limits per user and company by plan, per IP when anonymous; fail open without Redis |
 
 ## 3. Feature plan
 
@@ -72,8 +73,8 @@ Do them in this order; the "needs" column is the hard dependency.
 | F1 | Import StreamFlow code | F0 | **Done** |
 | F2 | Fix known bugs | F1 | **Done** |
 | F3a | Auth: asymmetric tokens, refresh rotation, logout | F2 | **Done** |
-| F3b | Gateway: routing and trust | F3a | Next |
-| F4 | Media service | F3b | |
+| F3b | Gateway: routing and trust | F3a | **Done** |
+| F4 | Media service | F3b | Next |
 | F5 | Outbox and hardened processor | F4 | |
 | F6 | Adaptive streaming | F5 | |
 | F7 | Secure playback and share links | F6 | |
@@ -124,7 +125,7 @@ database needs `make reset` once (or users relink after their `oidc_subject` is 
 Verified end to end against dev Keycloak: login, callback, refresh, gateway, reuse detection,
 logout. Details in `auth/AUTH_README.md` and the notes in ADR 0002.
 
-### F3b. Gateway
+### F3b. Gateway (done)
 - Route by prefix: `/auth/*` → auth, `/api/media/*` → media-service.
 - Forward the user's token (ADR 0002); never trust or forward client identity headers.
 - Delete the legacy HS256 path (`ACCEPT_LEGACY_HS256`, `JWT_SECRET`) from the gateway (RS256 verification itself landed in F3a).
@@ -135,6 +136,17 @@ logout. Details in `auth/AUTH_README.md` and the notes in ADR 0002.
 - Only gateway, frontend, storage and dev Keycloak publish host ports (move the OIDC callback behind the gateway).
 - Tests: routing, spoofed headers, expired/wrong-type/wrong-audience tokens, rate limits.
 
+Done as planned. Decisions: rate limits are per user and per company sized by the token's
+`plan`, per IP on public paths, and **fail open** when Redis is down ([ADR 0007](adr/0007-gateway-rate-limits.md)).
+Paths are forwarded unchanged (media-service serves under `/api/media`); dot segments are
+rejected; identity-looking client headers (`X-User-*`, `X-Company-*`, `X-Auth-*`, `X-Tenant-*`)
+are dropped. `/ready` needs auth's signing keys, not Redis. Databases, Redis and Kafka are not
+removed from the host but bound to `127.0.0.1` (tests and tools need them; nothing on the
+network can reach them). Auth reaches Keycloak through `OIDC_BACKCHANNEL_REWRITES` with
+`KC_HOSTNAME` pinning the public issuer, replacing the `extra_hosts` hack. Verified in the
+running compose stack: smoke probes, a full login through the gateway, and fail-open with Redis
+stopped. Details in `api-gateway/API_README.md`.
+
 ### F4. Media service
 Port `media-service/streamflow-core-backend/` into `media-service/src/` (then delete it):
 Prisma schema with `company_id` on every table (videos, share links, recipients,
@@ -143,6 +155,8 @@ JWKS (no Keycloak, no header trust), upload init/complete with content-type and 
 limits (presigned POST or multipart; server stores the storage key), list/search/
 paginate within the company, edit title/description, delete with storage cleanup,
 view counts. Cross-tenant tests that must fail to read another company's data.
+Routes live under `/api/media/*` (the gateway forwards paths unchanged); verify tokens with
+`aud` containing `media-service`, `iss` `securestream-auth`, RS256 only, `typ: at+jwt`.
 
 ### F5. Outbox and hardened processor
 Implement ADR 0004. Processor: idempotent (skip if already ready; deterministic output
@@ -256,19 +270,19 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
 - [ ] `login-init` 404 reveals which email domains are customers (F8, minor).
 - [x] Integration tests use `create_all`/`drop_all`, so they don't test migrations (CI does run them up/down/up) (F2).
 - [ ] `users.manager_id` and `is_master_account` are unused; no role column (F8).
-- [ ] Compose uses an `extra_hosts: localhost` hack so the issuer URL works in the container;
+- [x] Compose uses an `extra_hosts: localhost` hack so the issuer URL works in the container;
   replace with `KC_HOSTNAME` plus a backchannel URL (F3b, with moving the callback behind the gateway).
 - [ ] Docker image runs the seed and `--reload` on every start (dev only; F13 adds a prod image).
 
 ### API gateway (all F3b)
-- [ ] New HTTP client per request; default 5 s timeout; slow upstreams give 500 not 504, down upstreams 500 not 502.
-- [ ] Buffers whole request and response bodies.
-- [ ] Collapses multiple `Set-Cookie` headers into one.
-- [ ] Forwards `content-encoding` after httpx decompressed the body.
-- [ ] CORS preflight `OPTIONS` gets 401.
-- [ ] Redis down → every request 500.
-- [ ] Single upstream; downstream identity-header trust model (replaced by ADR 0002).
-- [ ] Duplicate `date`/`server` response headers.
+- [x] New HTTP client per request; default 5 s timeout; slow upstreams give 500 not 504, down upstreams 500 not 502.
+- [x] Buffers whole request and response bodies.
+- [x] Collapses multiple `Set-Cookie` headers into one.
+- [x] Forwards `content-encoding` after httpx decompressed the body.
+- [x] CORS preflight `OPTIONS` gets 401.
+- [x] Redis down → every request 500.
+- [x] Single upstream; downstream identity-header trust model (replaced by ADR 0002).
+- [x] Duplicate `date`/`server` response headers.
 
 ### media-service / StreamFlow backend (F2 where marked, rest F4)
 - [x] Full bearer token written to logs (`middleware/auth.ts`) (F2).
