@@ -13,7 +13,9 @@ The single entry point for the API. A FastAPI service that, for every request:
 
    Anything else is `404`. Paths are forwarded unchanged (no prefix stripping), with their
    original percent-encoding and query string.
-4. Verifies the access token, except on `PUBLIC_PATHS` (login, callback, refresh, logout, JWKS).
+4. Verifies the access token, except on `PUBLIC_PATHS` (login, callback, refresh, logout, JWKS)
+   and under `PUBLIC_PATH_PREFIXES` (`/api/media/share/`, `/api/media/playback/`: recipients and
+   players carry their own tokens, which media-service verifies; prefixes cover their subtree only).
 5. Applies rate limits (per IP for public paths, per user and per company by plan otherwise).
 6. Forwards the request with the user's token and streams the response back.
 
@@ -51,6 +53,8 @@ working; with no keys at all the answer is `503`.
 Sliding windows in Redis ([ADR 0007](../docs/adr/0007-gateway-rate-limits.md)):
 
 - Public paths: `RATE_LIMIT_ANONYMOUS` per client IP (default 30 per window).
+- Playback (`/api/media/playback/*`): `RATE_LIMIT_PLAYBACK` per client IP (default 600 per window:
+  playlists and heartbeats, possibly many viewers behind one office address).
 - Signed-in: the user's and the company's limit from `RATE_LIMIT_PLANS`, chosen by the token's
   `plan` claim (defaults per 60 s window: free 60/300, pro 300/1500, business 600/6000).
 - One Lua script checks all windows atomically; a refused request uses no capacity and gets

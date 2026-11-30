@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     redis_timeout_seconds: float = 0.25
     rate_limit_window_seconds: int = Field(default=60, ge=1)
     rate_limit_anonymous: int = Field(default=30, ge=1)  # per client IP, public endpoints
+    # Per client IP for playlists and heartbeats: one viewer makes several requests a minute, and
+    # an office behind one NAT address may have many viewers.
+    rate_limit_playback: int = Field(default=600, ge=1)
     rate_limit_plans: dict[str, PlanLimit] = {
         "free": PlanLimit(user=60, company=300),
         "pro": PlanLimit(user=300, company=1500),
@@ -57,6 +60,10 @@ class Settings(BaseSettings):
         "/auth/logout-all",
         "/auth/.well-known/jwks.json",
     ]
+    # Whole subtrees without an access token: share-link recipients and playback playlists carry
+    # their own tokens, which media-service verifies.
+    public_path_prefixes: list[str] = ["/api/media/share/", "/api/media/playback/"]
+    playback_path_prefix: str = "/api/media/playback/"
     trusted_proxies: list[str] = []
     # Browser origins allowed to call the API with credentials (the frontend).
     cors_allowed_origins: list[str] = []

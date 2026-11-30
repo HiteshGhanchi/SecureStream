@@ -174,7 +174,11 @@ async def verify_access_token(token: str) -> GatewayIdentity:
 
 def is_public_path(path: str) -> bool:
     normalized = "/" + path.strip("/")
-    return any(normalized == public.rstrip("/") for public in settings.public_paths)
+    if any(normalized == public.rstrip("/") for public in settings.public_paths):
+        return True
+    # Prefixes cover their subtree only, never the prefix itself.
+    prefixes = settings.public_path_prefixes
+    return any(normalized.startswith(prefix) and len(normalized) > len(prefix) for prefix in prefixes)
 
 
 async def get_identity(request: Request) -> GatewayIdentity:

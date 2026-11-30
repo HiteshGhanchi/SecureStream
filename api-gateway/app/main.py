@@ -11,7 +11,7 @@ from app import security
 from app.core.config import settings
 from app.observability import RequestContextMiddleware, configure_logging
 from app.proxy import build_client, error_response, forward_request
-from app.rate_limit import RateLimiter, anonymous_limits, identity_limits
+from app.rate_limit import Limit, RateLimiter, anonymous_limits, identity_limits
 from app.security import get_client_ip, get_identity, is_public_path
 
 configure_logging(settings.log_level)
@@ -118,7 +118,9 @@ async def gateway(request: Request, path: str) -> Response:
         return error_response(404, "Not found", request_id)
     request.state.upstream = upstream
 
-    if is_public_path(decoded_path):
+    if decoded_path.startswith(settings.playback_path_prefix) and is_public_path(decoded_path):
+        limits = [Limit("ip", f"gateway:rl:playback:{client_ip}", settings.rate_limit_playback)]
+    elif is_public_path(decoded_path):
         limits = anonymous_limits(client_ip, settings.rate_limit_anonymous)
     else:
         identity = await get_identity(request)

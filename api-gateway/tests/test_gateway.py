@@ -161,6 +161,24 @@ async def test_public_paths_skip_authentication(client, upstream) -> None:
         assert (await client.get(path)).status_code == 200, path
 
 
+async def test_share_and_playback_subtrees_are_public(client, upstream, limiter) -> None:
+    paths = ("/api/media/share/abc123", "/api/media/share/abc123/verify", "/api/media/playback/t/master.m3u8")
+    for path in paths:
+        assert (await client.get(path)).status_code == 200, path
+    assert [limits[0].key for limits in limiter.calls] == [
+        "gateway:rl:ip:203.0.113.5",
+        "gateway:rl:ip:203.0.113.5",
+        "gateway:rl:playback:203.0.113.5",
+    ]
+    assert limiter.calls[2][0].requests == 600
+
+
+async def test_public_prefixes_do_not_cover_their_neighbours(client, upstream) -> None:
+    paths = ("/api/media/share", "/api/media/playback", "/api/media/shares", "/api/media/videos/x/shares")
+    for path in paths:
+        assert (await client.get(path)).status_code == 401, path
+
+
 async def test_non_public_auth_paths_need_a_token(client, upstream) -> None:
     assert (await client.get("/auth/login-init/extra")).status_code == 401
     assert (await client.get("/auth/anything")).status_code == 401
