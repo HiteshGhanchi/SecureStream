@@ -7,16 +7,21 @@ COPY src ./src
 RUN npm run build
 
 FROM node:24-alpine AS runtime
-# System FFmpeg; the npm ffmpeg-static binary is not downloaded (install scripts are skipped).
+# System FFmpeg (x264 and AAC); the processor spawns ffmpeg and ffprobe directly.
 RUN apk add --no-cache ffmpeg
 ENV NODE_ENV=production \
     FFMPEG_PATH=/usr/bin/ffmpeg \
-    FFPROBE_PATH=/usr/bin/ffprobe
+    FFPROBE_PATH=/usr/bin/ffprobe \
+    TEMP_DIR=/app/temp
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+# Install scripts stay off, except the Kafka client's: it downloads its prebuilt librdkafka binding.
+RUN npm ci --omit=dev --ignore-scripts \
+ && npm rebuild @confluentinc/kafka-javascript \
+ && npm cache clean --force
 COPY --from=build /app/dist ./dist
-# Scratch space for downloads and HLS output (dist/../temp), writable by the runtime user.
+# Scratch space for downloads and HLS output, writable by the runtime user. Each job uses its own
+# subdirectory and removes it when done.
 RUN mkdir -p /app/temp && chown node:node /app/temp
 USER node
 CMD ["node", "dist/index.js"]

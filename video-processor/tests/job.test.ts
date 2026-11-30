@@ -1,0 +1,192 @@
+import { mkdtemp, readdir, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { OutgoingEvent, UploadedEvent } from '../src/events'
+import { backoffMs, handleUploaded, outputSize, type JobDeps } from '../src/job'
+import { silentLogger } from '../src/log'
+import { AbortedError, PermanentError, ProcessError, type ProbeResult } from '../src/media'
+import type { ProcessorStorage, Rendition } from '../src/storage'
+
+const VIDEO = '0190b6a0-0000-7000-8000-000000000001'
+const EVENT: UploadedEvent = {
+  id: '0190b6a0-0000-7000-8000-0000000000aa',
+  type: 'video.uploaded',
+  version: 1,
+  company_id: 3,
+  occurred_at: '2026-11-30T00:00:00Z',
+  data: {
+    video_id: VIDEO,
+    raw_key: `raw/3/${VIDEO}`,
+    hls_prefix: `hls/3/${VIDEO}/`,
+    content_type: 'video/mp4',
+    size_bytes: 1000,
+    uploader_id: 7,
+  },
+}
+
+class FakeStorage implements ProcessorStorage {
+  rendition: Rendition | null = null
+  downloads = 0
+  uploaded: string[] = []
+  downloadErrors: Error[] = []
+  async download(_key: string, destination: string) {
+    this.downloads++
+    const error = this.downloadErrors.shift()
+    if (error) throw error
+    await writeFile(destination, 'video bytes')
+  }
+  async findRendition() {
+    return this.rendition
+  }
+  async uploadRendition(directory: string, prefix: string, info: Omit<Rendition, 'playlistKey'>) {
+    this.uploaded = (await readdir(directory)).sort()
+    this.rendition = { playlistKey: `${prefix}index.m3u8`, ...info }
+    return this.rendition
+  }
+}
+
+let storage: FakeStorage
+let published: OutgoingEvent[]
+let tempDir: string
+let probeResult: ProbeResult | Error
+let transcodeErrors: Error[]
+
+function deps(overrides: Partial<JobDeps> = {}): JobDeps {
+  return {
+    config: { MAX_ATTEMPTS: 3, RETRY_BASE_DELAY_MS: 1, TEMP_DIR: tempDir },
+    storage,
+    log: silentLogger,
+    publish: async (event) => {
+      published.push(event)
+    },
+    media: {
+      probe: async () => {
+        if (probeResult instanceof Error) throw probeResult
+        return probeResult
+      },
+      transcode: async (_input, output) => {
+        const error = transcodeErrors.shift()
+        if (error) throw error
+        await writeFile(path.join(output, 'seg_00000.ts'), 'ts')
+        await writeFile(path.join(output, 'index.m3u8'), '#EXTM3U')
+      },
+    },
+    ...overrides,
+  }
+}
+
+const types = () => published.map((p) => p.event.type)
+const signal = () => new AbortController().signal
+
+beforeEach(async () => {
+  storage = new FakeStorage()
+  published = []
+  tempDir = await mkdtemp(path.join(os.tmpdir(), 'processor-test-'))
+  probeResult = { durationSeconds: 12.5, width: 1920, height: 1080, hasAudio: true }
+  transcodeErrors = []
+})
+
+describe('handleUploaded', () => {
+  it('announces processing, writes the rendition and publishes ready', async () => {
+    expect(await handleUploaded(EVENT, deps(), signal())).toBe('ready')
+
+    expect(types()).toEqual(['video.processing', 'video.ready'])
+    expect(published.every((p) => p.key === VIDEO && p.topic === p.event.type && p.event.company_id === 3)).toBe(true)
+    expect(published[0]!.event.data).toEqual({ video_id: VIDEO, attempt: 1 })
+    expect(published[1]!.event.data).toEqual({
+      video_id: VIDEO,
+      hls_playlist_key: `hls/3/${VIDEO}/index.m3u8`,
+      duration_seconds: 12.5,
+      width: 1280,
+      height: 720,
+    })
+    expect(storage.uploaded).toEqual(['index.m3u8', 'seg_00000.ts'])
+  })
+
+  it('skips the work for a redelivered event whose rendition is complete', async () => {
+    storage.rendition = { playlistKey: `hls/3/${VIDEO}/index.m3u8`, durationSeconds: 9, width: 640, height: 360 }
+    expect(await handleUploaded(EVENT, deps(), signal())).toBe('ready')
+    expect(storage.downloads).toBe(0)
+    expect(published[1]!.event.data).toMatchObject({ duration_seconds: 9, width: 640 })
+  })
+
+  it('fails at once, without retrying, when the file is not a usable video', async () => {
+    probeResult = new PermanentError('invalid_media', 'The file has no video stream')
+    expect(await handleUploaded(EVENT, deps(), signal())).toBe('failed')
+    expect(types()).toEqual(['video.processing', 'video.failed'])
+    expect(published[1]!.event.data).toEqual({ video_id: VIDEO, code: 'invalid_media', reason: 'The file has no video stream' })
+    expect(storage.downloads).toBe(1)
+  })
+
+  it('fails at once when the upload no longer exists', async () => {
+    storage.downloadErrors = [new PermanentError('source_missing', 'The uploaded file no longer exists')]
+    expect(await handleUploaded(EVENT, deps(), signal())).toBe('failed')
+    expect(published[1]!.event.data).toMatchObject({ code: 'source_missing' })
+  })
+
+  it('retries transient errors and succeeds', async () => {
+    storage.downloadErrors = [new Error('connection reset')]
+    transcodeErrors = [new ProcessError('ffmpeg exited with code 137', 'Killed')]
+    expect(await handleUploaded(EVENT, deps(), signal())).toBe('ready')
+    expect(types()).toEqual(['video.processing', 'video.processing', 'video.processing', 'video.ready'])
+    expect(published.map((p) => (p.event.data as { attempt?: number }).attempt).filter(Boolean)).toEqual([1, 2, 3])
+  })
+
+  it('after the last attempt marks the video failed and dead-letters the event with the reason', async () => {
+    storage.downloadErrors = [new Error('a'), new Error('b'), new Error('storage unreachable')]
+    expect(await handleUploaded(EVENT, deps(), signal())).toBe('dead_lettered')
+    expect(types()).toEqual(['video.processing', 'video.processing', 'video.processing', 'video.failed', 'video.dlq'])
+    expect(published[3]!.event.data).toMatchObject({ code: 'processing_error' })
+    expect(published[4]!.event.data).toEqual({
+      original: EVENT,
+      reason: 'retries_exhausted',
+      error: 'storage unreachable',
+      attempts: 3,
+    })
+  })
+
+  it('leaves nothing in the temp directory, whatever the outcome', async () => {
+    await handleUploaded(EVENT, deps(), signal())
+    probeResult = new PermanentError('invalid_media', 'x')
+    storage.rendition = null
+    await handleUploaded(EVENT, deps(), signal())
+    storage.downloadErrors = [new Error('a'), new Error('b'), new Error('c')]
+    await handleUploaded(EVENT, deps(), signal())
+    expect(await readdir(tempDir)).toEqual([])
+  })
+
+  it('on shutdown stops without publishing a failure, so the event is redelivered', async () => {
+    const controller = new AbortController()
+    const slow = deps({
+      media: {
+        probe: async () => ({ durationSeconds: 1, width: 10, height: 10, hasAudio: false }),
+        transcode: async (_i, _o, s) =>
+          new Promise((_resolve, reject) => s.addEventListener('abort', () => reject(new AbortedError()))),
+      },
+    })
+    const pending = handleUploaded(EVENT, slow, controller.signal)
+    setTimeout(() => controller.abort(), 50)
+    await expect(pending).rejects.toBeInstanceOf(AbortedError)
+    expect(types()).toEqual(['video.processing'])
+    expect(await readdir(tempDir)).toEqual([])
+  })
+})
+
+describe('helpers', () => {
+  it('outputSize caps at 720 lines, never upscales, keeps even sizes', () => {
+    expect(outputSize(1920, 1080)).toEqual({ width: 1280, height: 720 })
+    expect(outputSize(640, 360)).toEqual({ width: 640, height: 360 })
+    expect(outputSize(1080, 1920)).toEqual({ width: 406, height: 720 })
+    expect(outputSize(853, 481)).toEqual({ width: 852, height: 480 })
+  })
+
+  it('backoff grows exponentially with jitter', () => {
+    for (let i = 0; i < 20; i++) {
+      expect(backoffMs(1, 1000)).toBeGreaterThanOrEqual(500)
+      expect(backoffMs(1, 1000)).toBeLessThanOrEqual(1000)
+      expect(backoffMs(3, 1000)).toBeGreaterThanOrEqual(2000)
+      expect(backoffMs(3, 1000)).toBeLessThanOrEqual(4000)
+    }
+  })
+})

@@ -1,55 +1,51 @@
-// Typed configuration, validated once at start-up. Names match media-service so both
-// services read the same storage settings; nothing falls back to a silent default.
+// Typed configuration, validated once at start-up. Storage names match media-service; the worker
+// refuses to start, naming every missing or invalid variable, instead of guessing defaults for
+// anything that has to match the rest of the system.
+import os from 'node:os'
+import path from 'node:path'
+import { z } from 'zod'
 
-export interface StorageConfig {
-  region: string
-  /** Set for S3-compatible storage (SeaweedFS in dev); unset for AWS S3. */
-  endpoint?: string
-  accessKeyId: string
-  secretAccessKey: string
-  rawBucket: string
-  hlsBucket: string
-}
+const positiveInt = z.coerce.number().int().positive()
 
-export interface Config {
-  databaseUrl: string
-  kafkaBrokers: string[]
-  storage: StorageConfig
-}
+const schema = z.object({
+  KAFKA_BROKERS: z
+    .string()
+    .transform((value) => value.split(',').map((b) => b.trim()).filter(Boolean))
+    .pipe(z.array(z.string()).min(1)),
+  KAFKA_CLIENT_ID: z.string().default('video-processor'),
+  KAFKA_GROUP_ID: z.string().default('video-processor'),
+
+  AWS_REGION: z.string().min(1),
+  AWS_ENDPOINT: z.url().optional(),
+  AWS_ACCESS_KEY_ID: z.string().min(1),
+  AWS_SECRET_ACCESS_KEY: z.string().min(1),
+  S3_RAW_BUCKET: z.string().min(1),
+  S3_HLS_BUCKET: z.string().min(1),
+
+  FFMPEG_PATH: z.string().default('ffmpeg'),
+  FFPROBE_PATH: z.string().default('ffprobe'),
+  FFMPEG_THREADS: positiveInt.default(2),
+  TEMP_DIR: z.string().default(path.join(os.tmpdir(), 'video-processor')),
+  SEGMENT_SECONDS: positiveInt.max(10).default(4),
+  MAX_DURATION_SECONDS: positiveInt.default(4 * 3600),
+  TRANSCODE_TIMEOUT_SECONDS: positiveInt.default(2 * 3600),
+  MAX_ATTEMPTS: positiveInt.max(10).default(3),
+  RETRY_BASE_DELAY_MS: z.coerce.number().int().min(0).default(2000),
+  LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+})
+
+export type Config = z.infer<typeof schema>
 
 export class ConfigError extends Error {}
 
 type Env = Record<string, string | undefined>
 
 export function loadConfig(env: Env = process.env): Config {
-  const missing: string[] = []
-  const required = (name: string): string => {
-    const value = env[name]?.trim()
-    if (!value) {
-      missing.push(name)
-      return ''
-    }
-    return value
+  const cleaned = Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined && v.trim() !== ''))
+  const result = schema.safeParse(cleaned)
+  if (!result.success) {
+    const names = [...new Set(result.error.issues.map((issue) => String(issue.path[0])))]
+    throw new ConfigError(`Missing or invalid environment variables: ${names.join(', ')}`)
   }
-
-  const config: Config = {
-    databaseUrl: required('DATABASE_URL'),
-    kafkaBrokers: required('KAFKA_BROKERS')
-      .split(',')
-      .map((broker) => broker.trim())
-      .filter(Boolean),
-    storage: {
-      region: required('AWS_REGION'),
-      endpoint: env.AWS_ENDPOINT?.trim() || undefined,
-      accessKeyId: required('AWS_ACCESS_KEY_ID'),
-      secretAccessKey: required('AWS_SECRET_ACCESS_KEY'),
-      rawBucket: required('S3_RAW_BUCKET'),
-      hlsBucket: required('S3_HLS_BUCKET'),
-    },
-  }
-
-  if (missing.length > 0) {
-    throw new ConfigError(`Missing required environment variables: ${missing.join(', ')}`)
-  }
-  return config
+  return result.data
 }
