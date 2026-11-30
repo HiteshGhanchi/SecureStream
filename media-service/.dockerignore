@@ -4,4 +4,4 @@ tests
 .env
 .env.*
 *.log
-streamflow-core-backend
+
