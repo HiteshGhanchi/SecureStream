@@ -8,6 +8,13 @@ def test_configured_login_endpoints_are_public() -> None:
     assert is_public_path("auth/refresh") is True
 
 
+def test_cookie_endpoints_and_jwks_are_public() -> None:
+    # Logout uses the refresh cookie, not a bearer token; the JWKS is public by definition.
+    assert is_public_path("/auth/logout") is True
+    assert is_public_path("/auth/logout-all") is True
+    assert is_public_path("/auth/.well-known/jwks.json") is True
+
+
 def test_other_endpoints_are_not_public() -> None:
     assert is_public_path("media/videos") is False
     assert is_public_path("auth/login-init/extra") is False

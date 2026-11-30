@@ -37,24 +37,33 @@ The current default is 60 requests per 60 seconds. Configure it with `RATE_LIMIT
 ## Configuration
 
 ```dotenv
-JWT_SECRET=local-development-secret
-JWT_ALGORITHM=HS256
+AUTH_JWKS_URL=http://localhost:8000/auth/.well-known/jwks.json
+JWT_ISSUER=securestream-auth
+JWT_AUDIENCE=api-gateway
 REDIS_URL=redis://localhost:6379/0
 AUTH_SERVICE_URL=http://localhost:8000
 RATE_LIMIT_REQUESTS=60
 RATE_LIMIT_WINDOW_SECONDS=60
-PUBLIC_PATHS=["/auth/login-init","/auth/callback","/auth/refresh"]
+PUBLIC_PATHS=["/auth/login-init","/auth/callback","/auth/refresh","/auth/logout","/auth/logout-all","/auth/.well-known/jwks.json"]
 TRUSTED_PROXIES=[]
 ```
 
-Inside Docker Compose, use `redis://redis:6379/0` and `http://auth:8000`; `localhost` refers to the gateway container itself.
+Inside Docker Compose, use `redis://redis:6379/0`, `http://auth:8000` and `http://auth:8000/auth/.well-known/jwks.json`; `localhost` refers to the gateway container itself.
 
 `PUBLIC_PATHS` are matched exactly and skip token verification, so unauthenticated clients can reach the login endpoints. They are still rate limited, keyed by client IP instead of user.
 
 `TRUSTED_PROXIES` lists the IPs or CIDR ranges allowed to assert a client IP through `X-Forwarded-For`. When empty, the header is ignored and the direct peer address is used, which is correct for local development. Behind a load balancer it must list the balancer's ranges, otherwise every anonymous request shares one rate-limit bucket.
 
-## Signing keys
+## Token verification
 
-The gateway verifies tokens minted by auth-service. `HS256` is symmetric, so both services must be configured with the identical `JWT_SECRET` or verification fails.
+Auth signs access tokens with RS256 and publishes its public keys at `/auth/.well-known/jwks.json` ([ADR 0002](../docs/adr/0002-service-trust-and-token-signing.md)). The gateway can verify tokens but never mint them.
 
-The tradeoff is that a symmetric key lets every service holding it mint tokens, not only verify them. This is acceptable while auth-service and the gateway are the only holders. Before a third service needs verification, migrate to `RS256`: auth-service keeps the private key and signs, other services fetch only the public key and can verify but never issue. That change is limited to `create_access_token` in auth-service and `verify_access_token` here.
+For each request the gateway:
+
+1. Reads the token header: only `alg: RS256` with `typ: at+jwt` and a `kid` is accepted (no `none`, no HS256 unless the legacy flag is on).
+2. Looks the `kid` up in its in-memory copy of the JWKS. The copy is refreshed every `JWKS_CACHE_SECONDS` (300), and once more when a token names an unknown `kid` (auth rotated its key), at most every `JWKS_MIN_REFRESH_SECONDS` (30), so junk tokens cannot flood auth.
+3. Verifies the signature, `iss` (`JWT_ISSUER`), `aud` (must contain `JWT_AUDIENCE`), `exp` and `iat` with 30 s leeway, and requires `sub`, `cid` and `jti`.
+
+If auth is unreachable the cached keys keep working; with no cached keys at all the gateway answers `503`.
+
+`ACCEPT_LEGACY_HS256=true` (with `JWT_SECRET`) also accepts the old shared-secret tokens. It exists only for the switch-over (one access-token lifetime) and is deleted in F3b.

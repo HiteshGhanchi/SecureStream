@@ -44,7 +44,7 @@ async def gateway(request: Request, path: str):
     if is_public_path(path):
         limiter_key = f"gateway:rate:anonymous:{get_client_ip(request)}"
     else:
-        identity = get_identity(request)
+        identity = await get_identity(request)
         limiter_key = f"gateway:rate:{identity.company_id}:{identity.user_id}"
 
     allowed = await rate_limiter.allow(limiter_key, time.time(), str(uuid.uuid4()))

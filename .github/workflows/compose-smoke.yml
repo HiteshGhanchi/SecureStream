@@ -32,6 +32,8 @@ jobs:
           curl -fsS http://localhost:8001/ready
           curl -fsS http://localhost:8000/ready
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8001/auth/anything)" = "401"
+          # Auth generated its dev signing key and the JWKS is reachable through the gateway.
+          curl -fsS http://localhost:8001/auth/.well-known/jwks.json | grep -q '"alg":"RS256"'
 
       - name: Logs on failure
         if: failure()
