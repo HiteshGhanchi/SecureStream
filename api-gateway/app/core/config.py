@@ -59,6 +59,8 @@ class Settings(BaseSettings):
         "/auth/logout",
         "/auth/logout-all",
         "/auth/.well-known/jwks.json",
+        "/auth/signup",
+        "/auth/magic-link/consume",
     ]
     # Whole subtrees without an access token: share-link recipients and playback playlists carry
     # their own tokens, which media-service verifies.

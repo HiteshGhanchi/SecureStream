@@ -13,7 +13,8 @@ The single entry point for the API. A FastAPI service that, for every request:
 
    Anything else is `404`. Paths are forwarded unchanged (no prefix stripping), with their
    original percent-encoding and query string.
-4. Verifies the access token, except on `PUBLIC_PATHS` (login, callback, refresh, logout, JWKS)
+4. Verifies the access token, except on `PUBLIC_PATHS` (login, callback, refresh, logout, JWKS,
+   signup, magic-link consume)
    and under `PUBLIC_PATH_PREFIXES` (`/api/media/share/`, `/api/media/playback/`: recipients and
    players carry their own tokens, which media-service verifies; prefixes cover their subtree only).
 5. Applies rate limits (per IP for public paths, per user and per company by plan otherwise).

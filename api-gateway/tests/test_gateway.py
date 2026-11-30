@@ -154,7 +154,8 @@ async def test_spoofed_identity_headers_never_reach_upstream(client, upstream) -
 
 
 async def test_public_paths_skip_authentication(client, upstream) -> None:
-    public = ["/auth/login-init", "/auth/refresh", "/auth/logout", "/auth/logout-all"]
+    public = ["/auth/login-init", "/auth/refresh", "/auth/logout", "/auth/logout-all", "/auth/signup"]
+    public += ["/auth/magic-link/consume"]
     for path in public:
         assert (await client.post(path)).status_code == 200, path
     for path in ["/auth/callback", "/auth/.well-known/jwks.json"]:
@@ -182,6 +183,9 @@ async def test_public_prefixes_do_not_cover_their_neighbours(client, upstream) -
 async def test_non_public_auth_paths_need_a_token(client, upstream) -> None:
     assert (await client.get("/auth/login-init/extra")).status_code == 401
     assert (await client.get("/auth/anything")).status_code == 401
+    # Company administration is behind the gateway's token check (and auth checks again).
+    assert (await client.get("/auth/company/users")).status_code == 401
+    assert (await client.get("/auth/me")).status_code == 401
 
 
 # --- rate limits ---
