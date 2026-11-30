@@ -3,11 +3,14 @@ from datetime import datetime
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.db_models import Company, RefreshToken, User
+from app.models.db_models import Company, RefreshToken, Role, User
 
 
 async def get_company_by_domain(db: AsyncSession, domain: str) -> Company | None:
-    result = await db.execute(select(Company).where(Company.domain == domain))
+    """The company that has proved it owns this domain (at most one; see the partial unique index)."""
+    result = await db.execute(
+        select(Company).where(Company.domain == domain.lower(), Company.domain_verified_at.is_not(None))
+    )
     return result.scalar_one_or_none()
 
 
@@ -57,7 +60,9 @@ async def get_or_create_oidc_user(
         await db.flush()
         return user
 
-    user = User(company_id=company_id, email=email, oidc_issuer=issuer, oidc_subject=subject)
+    company = await get_company_by_id(db, company_id)
+    role = company.default_role if company else Role.viewer
+    user = User(company_id=company_id, email=email, oidc_issuer=issuer, oidc_subject=subject, role=role)
     db.add(user)
     await db.flush()
     return user

@@ -8,6 +8,8 @@ from sqlalchemy import text
 from app.core.db import engine
 from app.core.keys import get_jwks
 from app.routers.auth_router import router as auth_router
+from app.routers.company_router import router as company_router
+from app.routers.onboarding_router import router as onboarding_router
 
 
 @asynccontextmanager
@@ -22,6 +24,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="SecureStream Auth Service", lifespan=lifespan)
 
 app.include_router(auth_router)
+app.include_router(onboarding_router)
+app.include_router(company_router)
 
 
 @app.get("/health", tags=["ops"])

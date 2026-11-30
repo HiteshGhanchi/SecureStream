@@ -29,7 +29,7 @@ async def make_user(db, domain="sessions.com", email=None, is_active=True) -> Us
             domain=domain,
             oidc_issuer_url=f"https://issuer.{domain}",
             oidc_client_id="client",
-            oidc_client_secret="secret",
+            domain_verified_at=datetime.now(UTC),
         )
         db.add(company)
         await db.flush()

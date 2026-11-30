@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 import pytest
 
 from app.models.db_models import Company
@@ -18,7 +20,7 @@ async def test_get_company_by_domain_returns_existing_company(db):
         domain="example.com",
         oidc_issuer_url="https://issuer.example.com",
         oidc_client_id="client-123",
-        oidc_client_secret="secret-456",
+        domain_verified_at=datetime.now(UTC),
     )
     db.add(company)
     await db.flush()
@@ -30,7 +32,6 @@ async def test_get_company_by_domain_returns_existing_company(db):
     assert result.domain == "example.com"
     assert result.oidc_issuer_url == "https://issuer.example.com"
     assert result.oidc_client_id == "client-123"
-    assert result.oidc_client_secret == "secret-456"
 
 
 @pytest.mark.asyncio
@@ -47,7 +48,7 @@ async def test_get_company_by_id_returns_existing_company(db):
         domain="test.com",
         oidc_issuer_url="https://issuer.test.com",
         oidc_client_id="test-client",
-        oidc_client_secret="test-secret",
+        domain_verified_at=datetime.now(UTC),
     )
     db.add(company)
     await db.flush()
@@ -73,7 +74,7 @@ async def test_get_or_create_user_creates_new_user(db):
         domain="create.com",
         oidc_issuer_url="https://issuer.create.com",
         oidc_client_id="create-client",
-        oidc_client_secret="create-secret",
+        domain_verified_at=datetime.now(UTC),
     )
     db.add(company)
     await db.flush()
@@ -97,7 +98,7 @@ async def test_get_or_create_user_returns_existing_user(db):
         domain="duplicate.com",
         oidc_issuer_url="https://issuer.duplicate.com",
         oidc_client_id="dup-client",
-        oidc_client_secret="dup-secret",
+        domain_verified_at=datetime.now(UTC),
     )
     db.add(company)
     await db.flush()
@@ -120,7 +121,7 @@ async def make_company(db, domain: str) -> Company:
         domain=domain,
         oidc_issuer_url=f"https://issuer.{domain}",
         oidc_client_id="client",
-        oidc_client_secret="secret",
+        domain_verified_at=datetime.now(UTC),
     )
     db.add(company)
     await db.flush()

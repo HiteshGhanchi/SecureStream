@@ -14,6 +14,7 @@ from app.core.keys import SIGNING_ALGORITHM, get_signing_key
 from app.models.db_models import RefreshToken, User
 from app.repositories.repository import (
     add_refresh_token,
+    get_company_by_id,
     get_refresh_token_by_hash,
     get_user_by_id,
     revoke_refresh_family,
@@ -22,10 +23,6 @@ from app.repositories.repository import (
 
 # RFC 9068 media type: lets verifiers tell an access token from any other JWT we might sign.
 ACCESS_TOKEN_TYPE = "at+jwt"  # noqa: S105 (a media type, not a secret)
-# Placeholders until roles land in F8 and plans in F10; the claims exist now so verifiers
-# and the gateway can rely on them being present.
-DEFAULT_ROLE = "creator"
-DEFAULT_PLAN = "free"
 
 
 class RefreshTokenError(Exception):
@@ -51,7 +48,8 @@ class Session:
     refresh: IssuedRefreshToken
 
 
-def create_access_token(user: User, now: datetime | None = None) -> AccessToken:
+def create_access_token(user: User, plan: str, now: datetime | None = None) -> AccessToken:
+    """Role from the user, plan from their company (both re-read at every refresh)."""
     now = now or datetime.now(UTC)
     lifetime = timedelta(minutes=settings.access_token_expire_minutes)
     payload = {
@@ -61,8 +59,8 @@ def create_access_token(user: User, now: datetime | None = None) -> AccessToken:
         "cid": user.company_id,
         # Display snapshot for media rows (ADR 0003) and the playback watermark (F7).
         "email": user.email,
-        "role": DEFAULT_ROLE,
-        "plan": DEFAULT_PLAN,
+        "role": str(user.role),
+        "plan": plan,
         "jti": str(uuid.uuid4()),
         "iat": int(now.timestamp()),
         "exp": int((now + lifetime).timestamp()),
@@ -110,10 +108,16 @@ async def issue_refresh_token(
     return IssuedRefreshToken(value=value, expires_at=expires_at)
 
 
+async def _plan_of(db: AsyncSession, user: User) -> str:
+    company = await get_company_by_id(db, user.company_id)
+    return company.plan if company else "free"
+
+
 async def start_session(db: AsyncSession, user: User) -> Session:
     """Tokens for a user who just signed in."""
+    user.last_login_at = datetime.now(UTC)
     refresh = await issue_refresh_token(db, user.id)
-    return Session(user=user, access=create_access_token(user), refresh=refresh)
+    return Session(user=user, access=create_access_token(user, await _plan_of(db, user)), refresh=refresh)
 
 
 async def rotate_refresh_token(db: AsyncSession, presented: str) -> Session:
@@ -141,7 +145,9 @@ async def rotate_refresh_token(db: AsyncSession, presented: str) -> Session:
 
     stored.used_at = now
     refresh = await issue_refresh_token(db, user.id, stored.family_id, stored.session_expires_at, now)
-    return Session(user=user, access=create_access_token(user, now), refresh=refresh)
+    return Session(
+        user=user, access=create_access_token(user, await _plan_of(db, user), now), refresh=refresh
+    )
 
 
 async def logout(db: AsyncSession, presented: str, everywhere: bool = False) -> None:

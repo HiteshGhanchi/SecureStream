@@ -9,6 +9,7 @@ from joserfc.jws import extract_compact
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.secrets_box import get_box, oidc_secret_context
 from app.models.db_models import Company, User
 from app.repositories.repository import (
     get_company_by_domain,
@@ -49,10 +50,28 @@ class LoginSecrets:
         )
 
 
-async def build_authorization_url(company: Company, redirect_uri: str, login: LoginSecrets) -> str:
-    metadata = await oidc_provider.get_metadata(company.oidc_issuer_url)
+class SsoNotConfiguredError(Exception):
+    """The company has no IdP connected (its members sign in by magic link)."""
 
-    oauth_client = AsyncOAuth2Client(client_id=company.oidc_client_id, code_challenge_method="S256")
+
+def idp_of(company: Company) -> tuple[str, str]:
+    """(issuer URL, client id) of a company with SSO connected."""
+    if not company.oidc_issuer_url or not company.oidc_client_id:
+        raise SsoNotConfiguredError("Company has no IdP connected")
+    return company.oidc_issuer_url, company.oidc_client_id
+
+
+def client_secret_of(company: Company) -> str:
+    if not company.oidc_client_secret_enc:
+        raise SsoNotConfiguredError("Company has no IdP connected")
+    return get_box().decrypt(company.oidc_client_secret_enc, oidc_secret_context(company.id))
+
+
+async def build_authorization_url(company: Company, redirect_uri: str, login: LoginSecrets) -> str:
+    issuer, client_id = idp_of(company)
+    metadata = await oidc_provider.get_metadata(issuer)
+
+    oauth_client = AsyncOAuth2Client(client_id=client_id, code_challenge_method="S256")
     url, _ = oauth_client.create_authorization_url(
         metadata.authorization_endpoint,
         redirect_uri=redirect_uri,
@@ -116,7 +135,8 @@ def _jwks_has_kid(jwks: dict, kid: str) -> bool:
 async def exchange_code_for_claims(
     company: Company, code: str, redirect_uri: str, nonce: str, code_verifier: str
 ) -> OIDCClaims:
-    metadata = await oidc_provider.get_metadata(company.oidc_issuer_url)
+    issuer, client_id = idp_of(company)
+    metadata = await oidc_provider.get_metadata(issuer)
 
     try:
         tokens = await oidc_provider.request_tokens(
@@ -125,8 +145,8 @@ async def exchange_code_for_claims(
                 "grant_type": "authorization_code",
                 "code": code,
                 "redirect_uri": redirect_uri,
-                "client_id": company.oidc_client_id,
-                "client_secret": company.oidc_client_secret,
+                "client_id": client_id,
+                "client_secret": client_secret_of(company),
                 "code_verifier": code_verifier,
             },
         )
@@ -140,7 +160,7 @@ async def exchange_code_for_claims(
         # The IdP rotated its signing key since we cached the set: fetch it once more.
         jwks = await oidc_provider.get_jwks(metadata.jwks_uri, force_refresh=True)
 
-    return verify_id_token(id_token, jwks, company.oidc_issuer_url, company.oidc_client_id, nonce)
+    return verify_id_token(id_token, jwks, issuer, client_id, nonce)
 
 
 async def get_company_for_domain(db: AsyncSession, email: str) -> Company | None:
@@ -175,6 +195,8 @@ async def handle_login_callback(
     company = await get_company_for_id(db, company_id)
     if company is None:
         raise ValueError(f"Company not found: {company_id}")
+    if not company.sso_enabled or not company.domain_verified:
+        raise SsoNotConfiguredError("Company has no IdP connected")
 
     claims = await exchange_code_for_claims(company, code, redirect_uri, nonce, code_verifier)
     domain = claims.email.rsplit("@", 1)[1].lower()

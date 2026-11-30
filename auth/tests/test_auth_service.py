@@ -9,15 +9,19 @@ import pytest
 from joserfc import jwt as joserfc_jwt
 from joserfc.jwk import KeySet, OctKey, RSAKey
 
+from app.core.secrets_box import get_box, oidc_secret_context
 from app.schemas.auth_schemas import OIDCClaims
 from app.services import auth_service, oidc_provider
 
 
 def make_company():
     company = MagicMock()
+    company.id = 1
     company.oidc_issuer_url = "https://issuer.example.com"
     company.oidc_client_id = "client-id"
-    company.oidc_client_secret = "client-secret"
+    company.oidc_client_secret_enc = get_box().encrypt("client-secret", oidc_secret_context(1))
+    company.sso_enabled = True
+    company.domain_verified = True
     return company
 
 

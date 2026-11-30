@@ -27,36 +27,59 @@ All routes are prefixed with `/auth`.
 
 ### `POST /auth/login-init`
 
-Starts login for an email address.
+`{"email": ...}`. Answers with how to sign in:
 
-Request body:
+- The domain belongs to a verified company **with SSO connected**: `{"method": "sso",
+  "redirect_url": ...}` and the `oauth_state` cookie (state, nonce, PKCE verifier; `httpOnly`,
+  `SameSite=Lax` so it survives the redirect back from the IdP, `Path=/auth`, 10 minutes). This
+  reveals that the domain uses SSO, as every SSO login page does.
+- **Anything else** (a company without SSO, an unverified company, an unknown domain, a deactivated
+  account): `{"method": "email"}`, always the same. An email follows: a magic link if the address
+  may sign in that way, otherwise a note that it cannot. The API never says which.
 
-```json
-{
-  "email": "user@example.com"
-}
-```
+### Onboarding and magic links (F8)
 
-Behavior:
+- `POST /auth/signup {email, company_name}` → `202 {"status": "check_email"}` whatever the address.
+  The email holds a magic link, or says the domain is already registered.
+- `POST /auth/magic-link/consume {token}`: the app's `/auth/magic` page posts the token from the
+  link (a POST, so mail scanners that open links do not use them up). Signs in like
+  `/auth/refresh` (access token, refresh cookie). A signup link creates the company (domain not
+  yet verified) and makes the person its **owner**. A login link signs in an existing member, or a
+  new member of a verified domain, who joins with the company's `default_role`. Errors:
+  `400 {"code": "invalid" | "sso_required" | "account_disabled"}`.
 
-1. Pydantic validates the email using `EmailStr`.
-2. The email domain is looked up in the `companies` table.
-3. An unknown domain returns HTTP `404`.
-4. The service fetches the company's OIDC discovery document from:
-   `{oidc_issuer_url}/.well-known/openid-configuration`.
-5. The discovered `authorization_endpoint` is used to build the IdP URL.
-6. A random state value containing the company ID is placed in an `oauth_state` httpOnly cookie.
-7. The redirect URL is returned as JSON.
+Links are 256-bit random tokens, stored as SHA-256, single use, valid `MAGIC_LINK_TTL_MINUTES`
+(15), at most `MAGIC_LINKS_PER_HOUR` (5) per address. Who may sign in by magic link: members of
+companies **without SSO**. On a verified domain anyone at the domain may join; on an unverified
+domain only existing members (the owner, invited people).
 
-Response shape:
+### Company administration (F8)
 
-```json
-{
-  "redirect_url": "https://idp.example.com/authorize?..."
-}
-```
+All need `Authorization: Bearer <access token>` (audience `auth`). Auth checks the role and active
+flag from the database, not from the token.
 
-The state cookie (state, nonce and PKCE verifier) is `httpOnly`, `SameSite=Lax` (it must survive the top-level redirect back from the IdP), `Path=/auth`, `Secure` unless `COOKIE_SECURE=false`, and expires after 600 seconds.
+| Method and path | Who | What |
+|---|---|---|
+| `GET /auth/me` | anyone | The user and their company |
+| `GET /auth/company` | anyone | Company, plan, SSO status, redirect URI; for owners and admins of an unverified domain, the TXT record to publish |
+| `PATCH /auth/company` | admin | `name`, `default_role` (creator or viewer) |
+| `POST /auth/company/domain/verify` | owner | Looks up `_securestream-challenge.<domain>` TXT `securestream-verification=<token>` |
+| `PUT /auth/company/domain/simulated-txt` | owner | Dev only (`DNS_VERIFICATION_MODE=simulated`): publish that record in memory |
+| `PUT /auth/company/sso` | admin | `{issuer_url, client_id, client_secret}`: needs a verified domain; the issuer's discovery document must match; the secret is stored encrypted and never returned |
+| `DELETE /auth/company/sso` | owner | Back to magic links |
+| `GET /auth/company/users` | admin | Members |
+| `POST /auth/company/users` | admin | Invite `{email, role}`: creates the account now (address at the company domain, domain verified) and emails them; their first SSO or magic-link sign-in links to it |
+| `PATCH /auth/company/users/{id}` | admin | `{role?, is_active?}` |
+
+Roles: **owner**, **admin** (manage the company, users and every video), **creator** (upload and
+share their own videos), **viewer** (watch). Rules: only owners grant or change owner and admin; nobody
+changes their own role or deactivates themselves; a company always keeps an active owner.
+Deactivating someone revokes all their refresh tokens; their access tokens expire within 10
+minutes. Role changes reach the token at the next refresh.
+
+A domain is unique among **verified** companies only (partial unique index): anyone may start a
+company for a domain, but only the one that publishes the TXT record owns it, and nobody can block
+the real owner by registering first.
 
 ### `GET /auth/callback`
 
@@ -117,7 +140,21 @@ The IdP's access token is not SecureStream's access token. It would only be need
 
 ### Client ID and client secret
 
-The `client_id` identifies the registered SecureStream client at a company's IdP. The `client_secret` proves that the server exchanging the authorization code is the legitimate confidential client. The secret is used only in the server-to-server token exchange and must never be placed in a browser URL or committed to source control.
+The `client_id` identifies the registered SecureStream client at a company's IdP. The `client_secret` proves that the server exchanging the authorization code is the legitimate confidential client. It is used only in the server-to-server token exchange.
+
+Client secrets are stored with **envelope encryption** (`app/core/secrets_box.py`): each secret
+gets its own random AES-256-GCM data key; the data key is stored wrapped by a key-encryption key
+(KEK) from `SECRETS_KEKS` (by id; `SECRETS_ACTIVE_KEK` for new secrets). Both encryptions are
+bound to `companies/<id>/oidc_client_secret`, so a ciphertext copied to another company's row does
+not decrypt. KEKs are derived (HKDF-SHA256) from configured strings of at least 32 random
+characters. Auth refuses to start without a valid active KEK.
+
+Rotating the KEK:
+1. Add the new key under a new id, keep the old one, set `SECRETS_ACTIVE_KEK` to the new id,
+   restart auth. New secrets use the new key; old ones still decrypt.
+2. `python rotate_secrets.py` re-wraps every data key with the new KEK (secrets are not re-encrypted)
+   and prints how many secrets each key id still protects.
+3. When the old id protects nothing, remove it from `SECRETS_KEKS`.
 
 ### ID-token verification
 
@@ -173,11 +210,20 @@ To rotate:
 
 ## Multi-Tenancy and Provisioning
 
-`Company` stores the tenant's domain and OIDC settings. `User` stores the SecureStream-side identity for that tenant.
+`Company` holds the tenant's name, domain (verified or not), plan, default role and IdP settings.
+`User` is the SecureStream identity in one company, with a role. User lookups always use
+`company_id` (unique `(company_id, email)` and `(company_id, oidc_issuer, oidc_subject)`).
 
-User lookups always use both `company_id` and `email`. The database also enforces this with the composite unique constraint `uq_user_company_email`. The first successful login automatically creates the user; there is no separate signup step.
+Accounts come from: signup (the owner), invitations (pre-created with a role), and joining by
+themselves on a verified domain (SSO JIT or magic link, with `default_role`). An SSO login links to
+an existing account by email the first time, then by `(issuer, sub)`.
 
-The IdP authenticates identity but does not know SecureStream's application hierarchy. Fields such as `manager_id` are SecureStream-owned data and are initially left null during JIT provisioning. They can be managed later by application administration logic.
+### CSRF
+
+Cookie endpoints (`/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `/auth/login-init`,
+`/auth/signup`, `/auth/magic-link/consume`) refuse browser requests from an origin not in
+`CSRF_TRUSTED_ORIGINS` (`Origin` header, or `Sec-Fetch-Site: cross-site`). That is on top of the
+refresh cookie's `SameSite=Strict`. Requests with neither header are not from a browser page and pass.
 
 ## Layering
 
@@ -186,6 +232,8 @@ The module follows these boundaries:
 - `app/routers/auth_router.py`: HTTP concerns, dependency injection, cookies, response shaping, and status codes.
 - `app/services/auth_service.py`: OIDC orchestration and login provisioning flow.
 - `app/services/token_service.py`: access-token signing, refresh-token rotation, reuse detection and logout.
+- `app/services/onboarding_service.py`, `company_service.py`: signup, magic links, domain verification, IdP connection, users and roles.
+- `app/core/secrets_box.py`: envelope encryption; `app/core/deps.py`: the signed-in user for auth's own endpoints; `app/core/csrf.py`.
 - `app/core/keys.py`: loading the signing key and building the JWKS.
 - `app/repositories/repository.py`: all SQLAlchemy queries and database persistence helpers.
 - `app/models/db_models.py`: SQLAlchemy table mappings and constraints.
@@ -206,6 +254,8 @@ Required:
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/securestream
 JWT_PRIVATE_KEY_PATH=.keys/dev-signing-key.pem
 OIDC_REDIRECT_BASE_URL=http://localhost:8001
+SECRETS_KEKS={"dev-1": "<at least 32 random characters>"}
+SECRETS_ACTIVE_KEK=dev-1
 ```
 
 `OIDC_REDIRECT_BASE_URL` is the public address the IdP sends the browser back to, which is the

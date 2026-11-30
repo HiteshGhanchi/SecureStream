@@ -8,18 +8,22 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.csrf import require_trusted_origin
 from app.core.db import get_db
 from app.core.keys import get_jwks
-from app.schemas.auth_schemas import LoginInitRequest, LoginInitResponse, TokenResponse
+from app.schemas.auth_schemas import LoginInitRequest, LoginMethodResponse, TokenResponse
 from app.services.auth_service import (
     IdTokenError,
     LoginSecrets,
+    SsoNotConfiguredError,
     UserDeactivatedError,
     build_authorization_url,
     get_company_for_domain,
     handle_login_callback,
 )
+from app.services.mailer import get_mailer
 from app.services.oidc_provider import IdPTimeoutError, IdPUnavailableError
+from app.services.onboarding_service import request_login
 from app.services.token_service import (
     IssuedRefreshToken,
     RefreshTokenError,
@@ -101,16 +105,22 @@ async def jwks() -> JSONResponse:
     return JSONResponse(content=get_jwks(), headers={"Cache-Control": "public, max-age=300"})
 
 
-@router.post("/login-init", response_model=LoginInitResponse)
+@router.post(
+    "/login-init", response_model=LoginMethodResponse, dependencies=[Depends(require_trusted_origin)]
+)
 async def login_init(
     request: LoginInitRequest,
     response: Response,
     db: AsyncSession = Depends(get_db),
 ):
+    """SSO domains get their IdP's URL (this reveals that the domain uses SSO, which any SSO login
+    page does). Every other address gets the same "check your email" answer: a magic link if it may
+    sign in that way, otherwise an email saying it cannot, so unknown domains are not revealed."""
     company = await get_company_for_domain(db, request.email)
-    if company is None:
-        domain = request.email.split("@")[1]
-        raise HTTPException(status_code=404, detail=f"No company registered for domain: {domain}")
+    if company is None or not company.sso_enabled:
+        await request_login(db, get_mailer(), str(request.email))
+        await db.commit()
+        return LoginMethodResponse(method="email")
 
     login = LoginSecrets.generate(company.id)
     redirect_uri = f"{settings.oidc_redirect_base_url}/auth/callback"
@@ -133,7 +143,7 @@ async def login_init(
         samesite="lax",
     )
 
-    return LoginInitResponse(redirect_url=redirect_url)
+    return LoginMethodResponse(method="sso", redirect_url=redirect_url)
 
 
 @router.get("/callback")
@@ -172,6 +182,8 @@ async def callback(
         session = await start_session(db, user)
     except UserDeactivatedError:
         return login_error_redirect("account_disabled")
+    except SsoNotConfiguredError:
+        return login_error_redirect("sso_not_configured")
     except IdTokenError as e:
         logger.warning("Login rejected for company %s: %s", company_id, e)
         return login_error_redirect("login_rejected")
@@ -191,7 +203,7 @@ async def callback(
     return response
 
 
-@router.post("/refresh", response_model=TokenResponse)
+@router.post("/refresh", response_model=TokenResponse, dependencies=[Depends(require_trusted_origin)])
 async def refresh(request: Request, db: AsyncSession = Depends(get_db)) -> JSONResponse:
     """New access token plus a new refresh cookie; the old refresh token stops working."""
     presented = request.cookies.get(REFRESH_COOKIE)
@@ -221,13 +233,13 @@ async def _logout(request: Request, db: AsyncSession, everywhere: bool) -> Respo
     return response
 
 
-@router.post("/logout", status_code=204)
+@router.post("/logout", status_code=204, dependencies=[Depends(require_trusted_origin)])
 async def logout_current(request: Request, db: AsyncSession = Depends(get_db)) -> Response:
     """End this browser's session. Idempotent."""
     return await _logout(request, db, everywhere=False)
 
 
-@router.post("/logout-all", status_code=204)
+@router.post("/logout-all", status_code=204, dependencies=[Depends(require_trusted_origin)])
 async def logout_everywhere(request: Request, db: AsyncSession = Depends(get_db)) -> Response:
     """End every session of the signed-in user, on every device. Idempotent."""
     return await _logout(request, db, everywhere=True)
