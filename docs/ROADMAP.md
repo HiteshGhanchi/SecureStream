@@ -4,7 +4,7 @@ This file is the single source of truth for what we are building, in what order,
 and how we work. Anyone who clones the repo (on any machine, human or tool) should
 be able to pick up the next feature from here without any other context.
 
-Last updated: 2026-11-30 (F0 to F7 done).
+Last updated: 2026-11-30 (F0 to F8 done; F7b deferred).
 
 ---
 
@@ -61,6 +61,7 @@ Decisions behind this are in [`docs/adr/`](adr/):
 | [0005](adr/0005-playback-security.md) | media-service serves playlists rewritten with short-lived presigned segment URLs; playback token in the query string |
 | [0006](adr/0006-billing-placement-and-provider.md) | Billing lives in `auth`; Paddle behind a provider interface |
 | [0007](adr/0007-gateway-rate-limits.md) | Rate limits per user and company by plan, per IP when anonymous; fail open without Redis |
+| [0008](adr/0008-onboarding-and-tenancy.md) | Self-serve signup by magic link, DNS domain ownership, join on verified domains, invitations as pre-created accounts |
 
 ## 3. Feature plan
 
@@ -78,9 +79,9 @@ Do them in this order; the "needs" column is the hard dependency.
 | F5 | Outbox and hardened processor | F4 | **Done** |
 | F6 | Adaptive streaming | F5 | **Done** |
 | F7 | Secure playback and share links | F6 | **Done** |
-| F7b | Leak tracing (first to cut if short on time) | F7 | Next |
-| F8 | Roles, onboarding, admin | F3a | |
-| F9 | Frontend (product UI) | F7, F8 | |
+| F7b | Leak tracing (first to cut if short on time) | F7 | Deferred |
+| F8 | Roles, onboarding, admin | F3a | **Done** |
+| F9 | Frontend (product UI) | F7, F8 | Next |
 | F10 | Billing with Paddle (sandbox) | F8, F9 | |
 | F11 | Observability | F5 | |
 | F12 | Security hardening | all | |
@@ -233,12 +234,16 @@ Also found and fixed: media-service's `tsconfig.typecheck.json` never type-check
 (inherited `exclude`). Verified in the running stack end to end, including Mailpit codes and
 revocation.
 
-### F7b. Leak tracing (Business tier)
+### F7b. Leak tracing (Business tier) (deferred)
+
+Deferred on 2026-11-30 (chosen to go straight to F8). It does not block anything: playback already
+goes through per-viewer playlists (F7), which is where segment selection would happen.
+
 Two marked renditions per traced video; per-viewer segment pattern in the playlist
 rewrite; a detection tool that decodes a leaked clip to a viewer id. Doubles storage
 and transcoding for traced videos only.
 
-### F8. Roles, onboarding and admin
+### F8. Roles, onboarding and admin (done)
 Roles per company: owner/admin, creator, viewer (stored in auth, carried in the
 token). Self-serve onboarding: the owner signs up by email magic link, registers the
 company and email domain, proves domain ownership with a DNS TXT record (dev can
@@ -246,6 +251,15 @@ simulate DNS), connects their OIDC IdP. Free-plan users may use magic-link login
 until SSO is connected. Encrypt `oidc_client_secret` at rest (envelope encryption,
 documented key rotation). Invite users, change roles, deactivate users. CSRF
 protection for cookie-based endpoints.
+
+Done (details in `auth/AUTH_README.md`, decisions in [ADR 0008](adr/0008-onboarding-and-tenancy.md)).
+Invitations pre-create the account with its role (no invitations table). Members of a verified
+domain may join by magic link with the company's default role. A domain is unique among verified
+companies only. `login-init` no longer reveals unknown domains. Magic links are POSTed by the app,
+so mail scanners cannot use them up. Dev DNS is simulated in memory. Auth's own admin endpoints
+accept access tokens with audience `auth` (added to the token audience list). Verified in the
+running stack: SSO with the encrypted secret, signup to a verified domain with invited creator and
+viewer, media enforcing the viewer role, IdP connect and disconnect, deactivation, and CSRF.
 
 ### F9. Frontend
 A new app written from scratch (decided 2026-11-29). The StreamFlow app copied into
@@ -325,10 +339,10 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
 - [x] HS256 shared secret signs access and refresh tokens (F3a, ADR 0002).
 - [x] Dev Keycloak users get a new random id (`sub`) whenever the container is recreated, which
   locks them out once their account is linked to the old one (fixed ids in the realm imports, F3a).
-- [ ] `oidc_client_secret` stored in plain text (F8).
-- [ ] `login-init` 404 reveals which email domains are customers (F8, minor).
+- [x] `oidc_client_secret` stored in plain text (F8). Envelope-encrypted; the migration encrypts existing rows.
+- [x] `login-init` 404 reveals which email domains are customers (F8, minor). Same answer for every non-SSO address; the email says the rest.
 - [x] Integration tests use `create_all`/`drop_all`, so they don't test migrations (CI does run them up/down/up) (F2).
-- [ ] `users.manager_id` and `is_master_account` are unused; no role column (F8).
+- [x] `users.manager_id` and `is_master_account` are unused; no role column (F8).
 - [x] Compose uses an `extra_hosts: localhost` hack so the issuer URL works in the container;
   replace with `KC_HOSTNAME` plus a backchannel URL (F3b, with moving the callback behind the gateway).
 - [ ] Docker image runs the seed and `--reload` on every start (dev only; F13 adds a prod image).
