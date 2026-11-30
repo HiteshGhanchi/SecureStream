@@ -1,0 +1,70 @@
+// Applies processor results to videos (ADR 0004). Each event is applied at most once
+// (processed_events), only to a video of the company named in the envelope, and never moves a
+// video backwards (a late "processing" cannot undo "ready").
+import type { Logger } from 'pino'
+import type { Db } from './db.js'
+import type { ProcessorEvent } from './events.js'
+import type { VideoStatus } from './generated/prisma/client.js'
+import { hlsPrefixFor, rawKeyFor, type Storage } from './storage.js'
+
+export type Outcome = 'applied' | 'duplicate' | 'stale' | 'orphan' | 'rejected'
+
+const ACTIVE: VideoStatus[] = ['uploaded', 'processing']
+
+export async function applyProcessorEvent(db: Db, storage: Storage, event: ProcessorEvent, log: Logger): Promise<Outcome> {
+  const companyId = event.company_id
+  const videoId = event.data.video_id
+  const where = { id: videoId, companyId }
+
+  if (event.type === 'video.ready' && !event.data.hls_playlist_key.startsWith(hlsPrefixFor(companyId, videoId))) {
+    // Renditions must live under the video's own prefix; anything else would let one event point
+    // a video at another company's files.
+    log.error({ event_id: event.id, video_id: videoId, key: event.data.hls_playlist_key }, 'playlist key outside the video prefix')
+    return 'rejected'
+  }
+
+  const outcome = await db.$transaction(async (tx): Promise<Outcome> => {
+    const inserted = await tx.$executeRaw`
+      INSERT INTO processed_events (event_id, type) VALUES (${event.id}::uuid, ${event.type})
+      ON CONFLICT (event_id) DO NOTHING`
+    if (inserted === 0) return 'duplicate'
+
+    const video = await tx.video.findFirst({ where, select: { id: true } })
+    if (!video) {
+      // Deleted while processing: remove what the processor just wrote. Inside the transaction,
+      // so if storage fails the event is not marked processed and is retried.
+      if (event.type === 'video.ready') {
+        await storage.deleteVideoObjects(rawKeyFor(companyId, videoId), hlsPrefixFor(companyId, videoId))
+      }
+      return 'orphan'
+    }
+
+    let count: number
+    switch (event.type) {
+      case 'video.processing':
+        ;({ count } = await tx.video.updateMany({ where: { ...where, status: 'uploaded' }, data: { status: 'processing' } }))
+        break
+      case 'video.ready':
+        ;({ count } = await tx.video.updateMany({
+          where: { ...where, status: { in: ACTIVE } },
+          data: {
+            status: 'ready',
+            hlsPlaylistKey: event.data.hls_playlist_key,
+            durationSeconds: Math.round(event.data.duration_seconds),
+            failureReason: null,
+          },
+        }))
+        break
+      case 'video.failed':
+        ;({ count } = await tx.video.updateMany({
+          where: { ...where, status: { in: ACTIVE } },
+          data: { status: 'failed', failureReason: event.data.reason.slice(0, 1000) },
+        }))
+        break
+    }
+    return count === 1 ? 'applied' : 'stale'
+  })
+
+  log.info({ event_id: event.id, type: event.type, video_id: videoId, company_id: companyId, outcome }, 'processor event')
+  return outcome
+}

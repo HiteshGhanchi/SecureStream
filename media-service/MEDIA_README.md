@@ -45,8 +45,8 @@ for display.
 
 ### Statuses
 
-`pending_upload` → `uploaded` → `processing` → `ready` | `failed`. The last three are set from
-processor events once the outbox relay and consumer exist (F5).
+`pending_upload` → `uploaded` → `processing` → `ready` | `failed`. The last three come from the
+processor's events (see Worker). `failure_reason` is a readable sentence for users.
 
 ## Data
 
@@ -58,7 +58,8 @@ Prisma schema in [`prisma/schema.prisma`](prisma/schema.prisma), migrations in `
   the cursor.
 - `outbox`: events written in the same transaction as the change ([ADR 0004](../docs/adr/0004-event-pipeline-outbox-and-kafka.md)).
   Envelope fields `id, type, version, company_id (companyId), occurred_at, data`; `key` is the
-  video id (Kafka message key). `published_at` stays null until the relay (F5) sends it.
+  video id (Kafka message key). `published_at` is set when the worker has published the row.
+- `processed_events`: ids of events from the processor already applied (deduplication).
 
 | Event | Data |
 |---|---|
@@ -66,6 +67,25 @@ Prisma schema in [`prisma/schema.prisma`](prisma/schema.prisma), migrations in `
 | `video.deleted` v1 | `video_id, deleted_by` |
 
 Every query filters by the caller's `company_id`. Search escapes `%`, `_` and `\`.
+
+## Worker
+
+`node dist/worker.js` (compose service `media-worker`, same image as the API) runs two loops:
+
+- **Outbox relay.** Claims unpublished rows with `SELECT ... FOR UPDATE SKIP LOCKED` (batches of
+  `RELAY_BATCH_SIZE`), publishes them with an idempotent producer (`acks=all`) to the topic named
+  by their type, then marks them published in the same transaction. At least once, in order per
+  video (run one relay; a second one is safe but can interleave a video's events). Polls every
+  `RELAY_POLL_INTERVAL_MS` when idle, backs off up to 30 s on errors.
+- **Results consumer** (group `media-service`; `video.processing`, `video.ready`, `video.failed`).
+  Each event is applied in one transaction with its id inserted into `processed_events`, so a
+  redelivered event changes nothing. Only the video of the company named in the envelope is
+  touched; statuses never move backwards (`ready` and `failed` only from `uploaded`/`processing`).
+  A `video.ready` whose playlist key is outside the video's own prefix is rejected. A `video.ready`
+  for a video deleted meanwhile removes the renditions the processor just wrote. Malformed events
+  are logged and skipped; database or storage errors make the event be delivered again.
+
+Published outbox rows and processed ids older than `EVENT_RETENTION_DAYS` are pruned hourly.
 
 ## Running
 
@@ -90,5 +110,8 @@ npm run test:integration    # against Postgres: DATABASE_URL, default localhost:
 The integration suite applies the migrations, empties the tables before each test, and covers
 the upload flow, the outbox, pagination and search, permissions, and cross-tenant isolation
 (another company cannot list, read, edit, delete or complete a video, and cannot tell it exists).
-Tokens are real RS256 JWTs; storage is an in-memory fake. CI also checks the migrations match
+It also covers the relay (order, envelopes, broker failures, batch size, two relays at once,
+pruning) and the results consumer (transitions, duplicates, stale and cross-company events, orphan
+cleanup). Tokens are real RS256 JWTs; storage and Kafka are fakes, and the Kafka wiring is
+exercised in the compose stack. CI also checks the migrations match
 the schema (`prisma migrate diff --exit-code`).

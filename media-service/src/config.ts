@@ -42,17 +42,33 @@ const schema = z.object({
   UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(3600),
 })
 
+// The worker process (outbox relay and processor-result consumer) also needs Kafka.
+const workerSchema = schema.extend({
+  KAFKA_BROKERS: csv.pipe(z.array(z.string()).min(1)),
+  KAFKA_CLIENT_ID: z.string().default('media-service'),
+  RELAY_BATCH_SIZE: z.coerce.number().int().min(1).max(1000).default(100),
+  RELAY_POLL_INTERVAL_MS: z.coerce.number().int().min(50).default(500),
+  // Published outbox rows and processed event ids are kept this long, then deleted.
+  EVENT_RETENTION_DAYS: z.coerce.number().int().min(1).default(7),
+})
+
 export type Config = z.infer<typeof schema>
+export type WorkerConfig = z.infer<typeof workerSchema>
 
 export class ConfigError extends Error {}
 
-export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
+function parse<T extends z.ZodType>(target: T, env: Record<string, string | undefined>): z.infer<T> {
   // Treat empty strings as unset, so `FOO=` in an env file means "use the default".
   const cleaned = Object.fromEntries(Object.entries(env).filter(([, value]) => value !== undefined && value !== ''))
-  const result = schema.safeParse(cleaned)
+  const result = target.safeParse(cleaned)
   if (!result.success) {
     const problems = result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`)
     throw new ConfigError(`Invalid configuration:\n  ${problems.join('\n  ')}`)
   }
   return result.data
 }
+
+export const loadConfig = (env: Record<string, string | undefined> = process.env): Config => parse(schema, env)
+
+export const loadWorkerConfig = (env: Record<string, string | undefined> = process.env): WorkerConfig =>
+  parse(workerSchema, env)
