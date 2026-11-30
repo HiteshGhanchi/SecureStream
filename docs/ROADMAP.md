@@ -4,7 +4,7 @@ This file is the single source of truth for what we are building, in what order,
 and how we work. Anyone who clones the repo (on any machine, human or tool) should
 be able to pick up the next feature from here without any other context.
 
-Last updated: 2026-11-30 (F0 to F6 done).
+Last updated: 2026-11-30 (F0 to F7 done).
 
 ---
 
@@ -77,8 +77,8 @@ Do them in this order; the "needs" column is the hard dependency.
 | F4 | Media service | F3b | **Done** |
 | F5 | Outbox and hardened processor | F4 | **Done** |
 | F6 | Adaptive streaming | F5 | **Done** |
-| F7 | Secure playback and share links | F6 | Next |
-| F7b | Leak tracing (first to cut if short on time) | F7 | |
+| F7 | Secure playback and share links | F6 | **Done** |
+| F7b | Leak tracing (first to cut if short on time) | F7 | Next |
 | F8 | Roles, onboarding, admin | F3a | |
 | F9 | Frontend (product UI) | F7, F8 | |
 | F10 | Billing with Paddle (sandbox) | F8, F9 | |
@@ -213,7 +213,7 @@ the player wants it). Measured with `video-processor/scripts/benchmark.sh`: 12.2
 with three renditions, CODECS/RESOLUTION/BANDWIDTH in the master playlist, images served through
 presigned URLs (403 without or with a tampered signature).
 
-### F7. Secure playback and share links
+### F7. Secure playback and share links (done)
 Implement ADR 0005 (playlists to rewrite: `master.m3u8` and `<rendition>/index.m3u8`, keys under
 `hls/<company>/<video>/`). Private buckets, playback authorised per user and company,
 short-lived URLs. Share links: per-recipient short link, email one-time code,
@@ -221,6 +221,17 @@ viewer token scoped to that link, expiry, view limit, revoke, no download button
 moving watermark (email + time) in the player, playback heartbeats to Kafka for
 analytics. Email in dev through Mailpit. Tests: another tenant, an anonymous user and
 a revoked recipient cannot fetch playlists or segments.
+
+Done in the backend (details in `media-service/MEDIA_README.md`, F7 notes in ADR 0005). The player
+items (moving watermark drawn from `watermark.text` with the current time, no download button,
+restart on `playback_expired` or a segment 403) are F9 work. Decisions: playback token in the
+path; 10-minute segment URLs (bounds the revocation delay, since presigned URLs cannot be
+recalled); views deduplicated for 30 minutes; view limits enforced atomically; invitations sent
+on link creation (a failed email still creates the link). Heartbeats update playback sessions,
+which give senders "who watched and how far", and go through the outbox to `playback.events`.
+Also found and fixed: media-service's `tsconfig.typecheck.json` never type-checked the tests
+(inherited `exclude`). Verified in the running stack end to end, including Mailpit codes and
+revocation.
 
 ### F7b. Leak tracing (Business tier)
 Two marked renditions per traced video; per-viewer segment pattern in the playlist
@@ -240,8 +251,10 @@ protection for cookie-based endpoints.
 A new app written from scratch (decided 2026-11-29). The StreamFlow app copied into
 `frontend/` in F1 is not built on or copied from; it is deleted when the new app lands.
 Add the frontend CI workflow (lint, type check, tests, build) with the new app.
-Uploads POST straight to object storage (presigned, F4): configure bucket CORS for the app's
-origin so the browser can read the upload response.
+Uploads POST straight to object storage (presigned, F4) and hls.js fetches segments from it
+(F7): configure bucket CORS for the app's origin. Player: draw the moving watermark from the
+playback response, no download button, start playback again on `401 playback_expired` or a
+segment 403, send heartbeats every `heartbeat_interval_seconds`.
 The new app covers:
 - Public: landing page (product, plans and pricing, security story), sign in by email
   that starts the SSO flow (no keycloak-js; the app talks to `/auth/*`).

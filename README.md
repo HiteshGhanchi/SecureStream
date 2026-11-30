@@ -14,7 +14,7 @@ and a leaked copy can be traced back to the person who leaked it.
 |---|---|---|---|
 | [`auth/`](auth/AUTH_README.md) | Companies, users, SSO broker (OIDC per email domain), RS256 tokens | Python, FastAPI, SQLAlchemy, Alembic | Working |
 | [`api-gateway/`](api-gateway/API_README.md) | Token check, rate limits, routing to auth and media | Python, FastAPI, Redis | Working |
-| [`media-service/`](media-service/MEDIA_README.md) | Videos, uploads, library, outbox relay and result consumer (`media-worker`); share links and playback from F7 | TypeScript, Express, Prisma, Kafka | Working |
+| [`media-service/`](media-service/MEDIA_README.md) | Videos, uploads, library, secure playback, share links with email codes, viewer analytics; outbox relay and result consumer (`media-worker`) | TypeScript, Express, Prisma, Kafka | Working |
 | [`video-processor/`](video-processor/PROCESSOR_README.md) | Kafka worker: validates uploads, transcodes to an HLS ladder (1080p/720p/360p) with poster and thumbnail | TypeScript, Kafka, FFmpeg | Working |
 | `frontend/` | Old React app (from StreamFlow) | React, Vite, hls.js | Reference only, does not build; replaced by a new app written from scratch in F9 |
 | `keycloak/` | Dev-only identity provider for sample tenant companies | Keycloak | Realms `companya`, `companyb` |
@@ -53,6 +53,7 @@ make test AUTH_DB_PORT=55432
 |---|---|
 | http://localhost:8001 | API gateway, the only API entry point (`/auth/*`, `/api/media/*`) |
 | http://localhost:8080 | Keycloak admin (dev credentials `admin` / `admin`) |
+| http://localhost:8025 | Mailpit: every email the stack sends (share invitations, one-time codes) |
 | 127.0.0.1:5432 / 5433 | auth-postgres / media-postgres (host only) |
 | 127.0.0.1:6379 | Redis (host only) |
 | 127.0.0.1:9092 | Kafka, host only (containers use `kafka:9094`) |
