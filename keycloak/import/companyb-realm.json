@@ -35,6 +35,7 @@
   ],
   "users": [
     {
+      "id": "0b000000-0000-4000-8000-000000000001",
       "username": "testuser@companyb.com",
       "email": "testuser@companyb.com",
       "firstName": "Test",

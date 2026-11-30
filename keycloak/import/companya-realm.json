@@ -35,6 +35,7 @@
   ],
   "users": [
     {
+      "id": "0a000000-0000-4000-8000-00000000a11c",
       "username": "alice@companya.com",
       "email": "alice@companya.com",
       "firstName": "Alice",
@@ -50,6 +51,7 @@
       ]
     },
     {
+      "id": "0a000000-0000-4000-8000-000000000b0b",
       "username": "bob@companya.com",
       "email": "bob@companya.com",
       "firstName": "Bob",
