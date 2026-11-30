@@ -132,7 +132,8 @@ See [ADR 0002](../docs/adr/0002-service-trust-and-token-signing.md) for the reas
 - JWT signed **RS256** with auth's private key. Header: `alg: RS256`, `typ: at+jwt` (RFC 9068),
   `kid` = RFC 7638 thumbprint of the public key.
 - Claims: `iss` (`JWT_ISSUER`), `aud` (`JWT_AUDIENCE`, a list of services), `sub` (user id as a
-  string), `cid` (company id), `role`, `plan`, `jti`, `iat`, `exp`.
+  string), `cid` (company id), `email` (display snapshot for media, ADR 0003), `role`, `plan`,
+  `jti`, `iat`, `exp`.
 - `role` is `creator` and `plan` is `free` for everyone until roles (F8) and billing (F10) exist.
 - Lifetime `ACCESS_TOKEN_EXPIRE_MINUTES` (default 10). Not revocable; the short lifetime bounds
   how long a deactivated user keeps access.

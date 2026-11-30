@@ -44,7 +44,7 @@ def write_public(path: Path, key) -> Path:
 
 
 def make_user(user_id=11, company_id=22):
-    return SimpleNamespace(id=user_id, company_id=company_id)
+    return SimpleNamespace(id=user_id, company_id=company_id, email="user@example.com")
 
 
 def verify_with_jwks(token: str) -> dict:
@@ -138,6 +138,7 @@ def test_access_token_header_and_claims():
     assert claims["aud"] == settings.jwt_audience
     assert claims["sub"] == "11"
     assert claims["cid"] == 22
+    assert claims["email"] == "user@example.com"
     assert claims["role"] == token_service.DEFAULT_ROLE
     assert claims["plan"] == token_service.DEFAULT_PLAN
     uuid.UUID(claims["jti"])

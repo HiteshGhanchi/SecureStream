@@ -59,6 +59,8 @@ def create_access_token(user: User, now: datetime | None = None) -> AccessToken:
         "aud": settings.jwt_audience,
         "sub": str(user.id),
         "cid": user.company_id,
+        # Display snapshot for media rows (ADR 0003) and the playback watermark (F7).
+        "email": user.email,
         "role": DEFAULT_ROLE,
         "plan": DEFAULT_PLAN,
         "jti": str(uuid.uuid4()),
