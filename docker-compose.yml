@@ -63,6 +63,17 @@ services:
           printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
           grep -q '"UP"' <&3
 
+  mailpit:
+    # Dev only: catches every email (share invitations, one-time codes). Inbox at localhost:8025.
+    image: axllent/mailpit:v1.34.0
+    ports:
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+    expose:
+      - "1025"
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "/mailpit", "readyz"]
+
   redis:
     image: redis:7.4.12-alpine
     ports:
@@ -239,6 +250,11 @@ services:
       AWS_SECRET_ACCESS_KEY: dev-only-secret-key-do-not-use-in-prod
       S3_RAW_BUCKET: securestream-raw
       S3_HLS_BUCKET: securestream-media
+      # Playback and share links (ADR 0005). Dev-only secret.
+      PLAYBACK_TOKEN_SECRET: ${PLAYBACK_TOKEN_SECRET:-dev-only-playback-secret-do-not-use-in-prod}
+      PUBLIC_API_BASE_URL: http://localhost:8001
+      PUBLIC_APP_URL: ${FRONTEND_URL:-http://localhost:5173}
+      SMTP_URL: smtp://mailpit:1025
     # Not published: reached only through the gateway (/api/media/*).
     expose:
       - "8002"
@@ -252,6 +268,8 @@ services:
         condition: service_completed_successfully
       object-storage-init:
         condition: service_completed_successfully
+      mailpit:
+        condition: service_healthy
 
   media-worker:
     # Same image as media-service: publishes the outbox to Kafka and applies processor results.
@@ -268,6 +286,7 @@ services:
       AWS_SECRET_ACCESS_KEY: dev-only-secret-key-do-not-use-in-prod
       S3_RAW_BUCKET: securestream-raw
       S3_HLS_BUCKET: securestream-media
+      PLAYBACK_TOKEN_SECRET: ${PLAYBACK_TOKEN_SECRET:-dev-only-playback-secret-do-not-use-in-prod}
     depends_on:
       media-migrate:
         condition: service_completed_successfully
