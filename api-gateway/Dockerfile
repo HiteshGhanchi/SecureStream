@@ -12,4 +12,6 @@ COPY app ./app
 
 EXPOSE 8001
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]
+# The gateway writes its own JSON access log and resolves client IPs itself (TRUSTED_PROXIES).
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", \
+     "--no-access-log", "--no-server-header", "--no-proxy-headers"]

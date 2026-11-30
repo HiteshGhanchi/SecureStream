@@ -66,6 +66,15 @@ class JWKSCache:
             key = (self._keys or {}).get(kid)
         return key
 
+    async def has_keys(self) -> bool:
+        """For readiness: True once a key set has been loaded (fetching it now if needed)."""
+        if self._keys is None:
+            try:
+                await self._refresh(force=False)
+            except JWKSUnavailableError:
+                return False
+        return bool(self._keys)
+
     async def _refresh(self, force: bool) -> None:
         async with self._lock:
             now = time.monotonic()
@@ -107,23 +116,9 @@ jwks_cache = JWKSCache(
 
 
 def _unauthorized(detail: str) -> HTTPException:
-    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
-
-
-def _verify_legacy_hs256(token: str) -> GatewayIdentity:
-    """Old auth tokens (shared secret, user_id/company_id claims). Deleted in F3b."""
-    try:
-        payload = jwt.decode(token, settings.jwt_secret or "", algorithms=["HS256"])
-    except jwt.ExpiredSignatureError as exc:
-        raise _unauthorized("Access token expired") from exc
-    except jwt.InvalidTokenError as exc:
-        raise _unauthorized("Invalid access token") from exc
-    if payload.get("type") != "access":
-        raise _unauthorized("Wrong token type")
-    try:
-        return GatewayIdentity(user_id=int(payload["user_id"]), company_id=int(payload["company_id"]))
-    except (KeyError, TypeError, ValueError) as exc:
-        raise _unauthorized("Invalid access claims") from exc
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED, detail=detail, headers={"WWW-Authenticate": "Bearer"}
+    )
 
 
 async def verify_access_token(token: str) -> GatewayIdentity:
@@ -133,10 +128,7 @@ async def verify_access_token(token: str) -> GatewayIdentity:
     except jwt.InvalidTokenError as exc:
         raise _unauthorized("Invalid access token") from exc
 
-    alg = header.get("alg")
-    if alg == "HS256" and settings.accept_legacy_hs256:
-        return _verify_legacy_hs256(token)
-    if alg != "RS256":
+    if header.get("alg") != "RS256":
         raise _unauthorized("Invalid access token")
     if header.get("typ") != ACCESS_TOKEN_TYPE:
         raise _unauthorized("Wrong token type")

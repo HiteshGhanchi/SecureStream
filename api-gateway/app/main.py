@@ -1,57 +1,136 @@
-import time
-import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
+from starlette.responses import Response
 
+from app import security
 from app.core.config import settings
-from app.proxy import forward_request
-from app.rate_limit import SlidingWindowRateLimiter
-from app.security import GatewayIdentity, get_client_ip, get_identity, is_public_path
+from app.observability import RequestContextMiddleware, configure_logging
+from app.proxy import build_client, error_response, forward_request
+from app.rate_limit import RateLimiter, anonymous_limits, identity_limits
+from app.security import get_client_ip, get_identity, is_public_path
 
-app = FastAPI(title="SecureStream API Gateway")
-redis = Redis.from_url(settings.redis_url, decode_responses=True)
-rate_limiter = SlidingWindowRateLimiter(
+configure_logging(settings.log_level)
+
+redis = Redis.from_url(
+    settings.redis_url,
+    decode_responses=True,
+    socket_timeout=settings.redis_timeout_seconds,
+    socket_connect_timeout=settings.redis_timeout_seconds,
+)
+rate_limiter = RateLimiter(
     redis,
-    requests=settings.rate_limit_requests,
     window_seconds=settings.rate_limit_window_seconds,
+    redis_retry_seconds=settings.rate_limit_redis_retry_seconds,
 )
 
+METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
 
-@app.get("/health")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    app.state.http_client = build_client()
+    yield
+    await app.state.http_client.aclose()
+    await redis.aclose()
+
+
+# No docs: the gateway has no API of its own; every other path is routed upstream.
+app = FastAPI(
+    title="SecureStream API Gateway", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+)
+
+# CORS answers preflight OPTIONS before routing and authentication (a preflight carries no token).
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_allowed_origins,
+    allow_credentials=True,
+    allow_methods=METHODS,
+    allow_headers=["Authorization", "Content-Type", "X-Request-Id"],
+    expose_headers=["X-Request-Id", "Retry-After"],
+    max_age=600,
+)
+# Outermost, so every response (including CORS and errors) carries the request id and is logged.
+app.add_middleware(RequestContextMiddleware)
+
+
+@app.get("/health", include_in_schema=False)
 async def health() -> dict[str, str]:
     """Liveness: the process is up and serving requests."""
     return {"status": "ok"}
 
 
-@app.get("/ready")
+@app.get("/ready", include_in_schema=False)
 async def ready() -> JSONResponse:
-    """Readiness: Redis (rate limiting) is reachable."""
+    """Readiness: auth's signing keys are loaded, so tokens can be verified.
+
+    Redis is reported but does not make the gateway unready: rate limiting fails open (ADR 0007).
+    """
+    keys_loaded = await security.jwks_cache.has_keys()
     try:
         await redis.ping()
+        redis_status = "up"
     except Exception:
-        return JSONResponse(status_code=503, content={"status": "unavailable", "redis": "down"})
-    return JSONResponse(content={"status": "ok", "redis": "up"})
+        redis_status = "down"
+    body = {
+        "status": "ok" if keys_loaded else "unavailable",
+        "signing_keys": "loaded" if keys_loaded else "unavailable",
+        "redis": redis_status,
+    }
+    return JSONResponse(status_code=200 if keys_loaded else 503, content=body)
 
 
-@app.api_route(
-    "/{path:path}",
-    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
-)
-async def gateway(request: Request, path: str):
-    identity: GatewayIdentity | None = None
-    if is_public_path(path):
-        limiter_key = f"gateway:rate:anonymous:{get_client_ip(request)}"
+def resolve_upstream(path: str) -> str | None:
+    for prefix, base in settings.routes():
+        if path == prefix or path.startswith(prefix + "/"):
+            return base
+    return None
+
+
+def has_dot_segments(path: str) -> bool:
+    return any(segment in (".", "..") for segment in path.split("/"))
+
+
+def plan_limits(plan: str | None) -> tuple[int, int]:
+    limit = (
+        settings.rate_limit_plans.get(plan or "")
+        or settings.rate_limit_plans[settings.rate_limit_default_plan]
+    )
+    return limit.user, limit.company
+
+
+@app.api_route("/{path:path}", methods=METHODS, include_in_schema=False)
+async def gateway(request: Request, path: str) -> Response:
+    request_id: str = request.state.request_id
+    decoded_path = request.url.path
+    client_ip = get_client_ip(request)
+    request.state.client_ip = client_ip
+
+    # Decoded, so "%2e%2e" is caught too. Upstreams never see a path that could escape its prefix.
+    if has_dot_segments(decoded_path):
+        return error_response(400, "Invalid path", request_id)
+    upstream = resolve_upstream(decoded_path)
+    if upstream is None:
+        return error_response(404, "Not found", request_id)
+    request.state.upstream = upstream
+
+    if is_public_path(decoded_path):
+        limits = anonymous_limits(client_ip, settings.rate_limit_anonymous)
     else:
         identity = await get_identity(request)
-        limiter_key = f"gateway:rate:{identity.company_id}:{identity.user_id}"
+        request.state.identity = identity
+        user_requests, company_requests = plan_limits(identity.plan)
+        limits = identity_limits(identity.user_id, identity.company_id, user_requests, company_requests)
 
-    allowed = await rate_limiter.allow(limiter_key, time.time(), str(uuid.uuid4()))
-    if not allowed:
-        return JSONResponse(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            content={"detail": "Rate limit exceeded"},
-        )
+    decision = await rate_limiter.check(limits, request_id)
+    if not decision.allowed:
+        refused_by = decision.refused_by.name if decision.refused_by else "limit"
+        response = error_response(429, f"Rate limit exceeded ({refused_by})", request_id)
+        response.headers["Retry-After"] = str(decision.retry_after)
+        return response
 
-    return await forward_request(request, identity, path)
+    return await forward_request(request.app.state.http_client, request, upstream, request_id, client_ip)

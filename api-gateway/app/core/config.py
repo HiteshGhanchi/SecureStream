@@ -1,7 +1,14 @@
 from typing import Self
 
-from pydantic import model_validator
+from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class PlanLimit(BaseModel):
+    """Requests allowed per rate-limit window for one plan."""
+
+    user: int = Field(ge=1)  # per signed-in user
+    company: int = Field(ge=1)  # all users of one company together
 
 
 class Settings(BaseSettings):
@@ -16,15 +23,32 @@ class Settings(BaseSettings):
     # Unknown kids refetch the key set at most this often, so junk tokens cannot hammer auth.
     jwks_min_refresh_seconds: int = 30
 
-    # Migration from the old HS256 tokens: accept them for one access-token lifetime after
-    # switching auth to RS256, then turn off. Removed in F3b.
-    accept_legacy_hs256: bool = False
-    jwt_secret: str | None = None
-
-    redis_url: str = "redis://localhost:6379/0"
+    # Upstreams, routed by path prefix. Paths are forwarded unchanged (no prefix stripping).
     auth_service_url: str = "http://localhost:8000"
-    rate_limit_requests: int = 60
-    rate_limit_window_seconds: int = 60
+    media_service_url: str = "http://localhost:8002"
+    # Video bytes never pass through the gateway (uploads and playback go to storage with
+    # presigned URLs, ADR 0005), so request and response bodies are small and these are short.
+    upstream_connect_timeout_seconds: float = 2.0
+    upstream_read_timeout_seconds: float = 30.0
+    upstream_write_timeout_seconds: float = 30.0
+    upstream_pool_timeout_seconds: float = 2.0
+    upstream_max_connections: int = 200
+    upstream_max_keepalive_connections: int = 50
+
+    # Rate limits (ADR 0007): sliding window in Redis, fail open when Redis is down.
+    redis_url: str = "redis://localhost:6379/0"
+    redis_timeout_seconds: float = 0.25
+    rate_limit_window_seconds: int = Field(default=60, ge=1)
+    rate_limit_anonymous: int = Field(default=30, ge=1)  # per client IP, public endpoints
+    rate_limit_plans: dict[str, PlanLimit] = {
+        "free": PlanLimit(user=60, company=300),
+        "pro": PlanLimit(user=300, company=1500),
+        "business": PlanLimit(user=600, company=6000),
+    }
+    rate_limit_default_plan: str = "free"
+    # After a Redis error, skip rate limiting for this long instead of waiting on Redis per request.
+    rate_limit_redis_retry_seconds: float = 5.0
+
     public_paths: list[str] = [
         "/auth/login-init",
         "/auth/callback",
@@ -34,12 +58,21 @@ class Settings(BaseSettings):
         "/auth/.well-known/jwks.json",
     ]
     trusted_proxies: list[str] = []
+    # Browser origins allowed to call the API with credentials (the frontend).
+    cors_allowed_origins: list[str] = []
+
+    log_level: str = "INFO"
 
     @model_validator(mode="after")
-    def legacy_needs_secret(self) -> Self:
-        if self.accept_legacy_hs256 and not self.jwt_secret:
-            raise ValueError("ACCEPT_LEGACY_HS256 needs JWT_SECRET")
+    def default_plan_exists(self) -> Self:
+        if self.rate_limit_default_plan not in self.rate_limit_plans:
+            raise ValueError("RATE_LIMIT_DEFAULT_PLAN must be one of RATE_LIMIT_PLANS")
         return self
+
+    def routes(self) -> list[tuple[str, str]]:
+        """(path prefix, upstream base URL), longest prefix first."""
+        routes = [("/auth", self.auth_service_url), ("/api/media", self.media_service_url)]
+        return sorted(routes, key=lambda route: len(route[0]), reverse=True)
 
 
 settings = Settings()

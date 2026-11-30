@@ -1,11 +1,24 @@
-from collections.abc import Mapping
+"""Forwarding requests to upstream services.
+
+One shared httpx client (connection pool) for all requests, explicit timeouts, and bodies
+streamed in both directions without decoding: the response bytes, Content-Encoding and
+Content-Length reach the client exactly as the upstream sent them, and repeated headers such
+as Set-Cookie are kept one by one.
+"""
+
+import logging
+from collections.abc import AsyncIterator
 
 import httpx
 from fastapi import Request
-from starlette.responses import Response
+from fastapi.responses import JSONResponse
+from starlette.background import BackgroundTask
+from starlette.datastructures import Headers
+from starlette.responses import Response, StreamingResponse
 
 from app.core.config import settings
-from app.security import GatewayIdentity
+
+logger = logging.getLogger(__name__)
 
 HOP_BY_HOP_HEADERS = {
     "connection",
@@ -14,44 +27,138 @@ HOP_BY_HOP_HEADERS = {
     "proxy-authorization",
     "te",
     "trailer",
+    "trailers",
     "transfer-encoding",
     "upgrade",
 }
 
+# Identity is only ever carried by the verified access token (ADR 0002). Headers that look like
+# identity assertions are dropped, so no upstream can be tricked into trusting one.
+IDENTITY_HEADER_PREFIXES = ("x-user-", "x-company-", "x-auth-", "x-tenant-")
 
-def forwarded_headers(headers: Mapping[str, str], identity: GatewayIdentity | None) -> dict[str, str]:
-    result = {
-        key: value
-        for key, value in headers.items()
-        if key.lower() not in HOP_BY_HOP_HEADERS
-        and key.lower() not in {"host", "authorization", "x-user-id", "x-company-id"}
+# Set by the gateway itself; whatever the client sent is discarded.
+GATEWAY_SET_REQUEST_HEADERS = {
+    "host",
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-real-ip",
+    "x-request-id",
+}
+
+# The gateway answers with its own Date, sends no Server header, and owns CORS.
+DROPPED_RESPONSE_HEADERS = {"date", "server"}
+
+
+def _connection_listed(headers: Headers) -> set[str]:
+    """Headers named in Connection are hop-by-hop too (RFC 9110 7.6.1)."""
+    return {
+        name.strip().lower() for value in headers.getlist("connection") for name in value.split(",") if name
     }
-    if identity is not None:
-        result["X-User-Id"] = str(identity.user_id)
-        result["X-Company-Id"] = str(identity.company_id)
+
+
+def upstream_request_headers(
+    headers: Headers, request_id: str, client_ip: str, scheme: str
+) -> list[tuple[str, str]]:
+    dropped = HOP_BY_HOP_HEADERS | GATEWAY_SET_REQUEST_HEADERS | _connection_listed(headers)
+    result = [
+        (key, value)
+        for key, value in headers.items()
+        if key.lower() not in dropped and not key.lower().startswith(IDENTITY_HEADER_PREFIXES)
+    ]
+    result += [
+        ("x-request-id", request_id),
+        ("x-forwarded-for", client_ip),
+        ("x-forwarded-proto", scheme),
+    ]
+    host = headers.get("host")
+    if host:
+        result.append(("x-forwarded-host", host))
     return result
 
 
-async def forward_request(request: Request, identity: GatewayIdentity | None, path: str) -> Response:
-    target_url = f"{settings.auth_service_url.rstrip('/')}/{path}"
-    query_string = request.url.query
-    if query_string:
-        target_url = f"{target_url}?{query_string}"
-
-    async with httpx.AsyncClient() as client:
-        upstream = await client.request(
-            request.method,
-            target_url,
-            content=await request.body(),
-            headers=forwarded_headers(request.headers, identity),
-        )
-
-    response_headers = {
-        key: value for key, value in upstream.headers.items() if key.lower() not in HOP_BY_HOP_HEADERS
+def client_response_headers(headers: httpx.Headers) -> Headers:
+    connection = {
+        name.strip().lower() for value in headers.get_list("connection") for name in value.split(",") if name
     }
-    return Response(
-        content=upstream.content,
+    dropped = HOP_BY_HOP_HEADERS | DROPPED_RESPONSE_HEADERS | connection
+    raw = [
+        (key.lower().encode("latin-1"), value.encode("latin-1"))
+        for key, value in headers.multi_items()
+        if key.lower() not in dropped and not key.lower().startswith("access-control-")
+    ]
+    return Headers(raw=raw)
+
+
+def build_client(transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=transport,
+        follow_redirects=False,
+        timeout=httpx.Timeout(
+            connect=settings.upstream_connect_timeout_seconds,
+            read=settings.upstream_read_timeout_seconds,
+            write=settings.upstream_write_timeout_seconds,
+            pool=settings.upstream_pool_timeout_seconds,
+        ),
+        limits=httpx.Limits(
+            max_connections=settings.upstream_max_connections,
+            max_keepalive_connections=settings.upstream_max_keepalive_connections,
+        ),
+    )
+
+
+def error_response(status_code: int, detail: str, request_id: str) -> JSONResponse:
+    return JSONResponse(status_code=status_code, content={"detail": detail, "request_id": request_id})
+
+
+async def _relay(upstream: httpx.Response, url: str) -> AsyncIterator[bytes]:
+    try:
+        async for chunk in upstream.aiter_raw():
+            yield chunk
+    except httpx.HTTPError as e:
+        # Headers are already sent; all that can be done is to stop and log it.
+        logger.warning("Upstream body interrupted", extra={"fields": {"upstream_url": url, "error": repr(e)}})
+        raise
+
+
+async def forward_request(
+    client: httpx.AsyncClient,
+    request: Request,
+    upstream_base: str,
+    request_id: str,
+    client_ip: str,
+) -> Response:
+    # The raw path is forwarded as received, so percent-encoding reaches the upstream untouched.
+    raw_path: bytes = request.scope.get("raw_path") or request.url.path.encode()
+    query: bytes = request.scope.get("query_string", b"")
+    url = httpx.URL(upstream_base).copy_with(raw_path=raw_path + (b"?" + query if query else b""))
+
+    has_body = "content-length" in request.headers or "transfer-encoding" in request.headers
+    upstream_request = client.build_request(
+        request.method,
+        url,
+        headers=upstream_request_headers(request.headers, request_id, client_ip, request.url.scheme),
+        content=request.stream() if has_body else None,
+    )
+
+    try:
+        upstream = await client.send(upstream_request, stream=True)
+    except httpx.PoolTimeout:
+        logger.warning("Upstream connection pool exhausted", extra={"fields": {"upstream": upstream_base}})
+        return error_response(503, "Gateway is busy, try again", request_id)
+    except httpx.TimeoutException:
+        logger.warning("Upstream timed out", extra={"fields": {"upstream": upstream_base}})
+        return error_response(504, "Upstream service timed out", request_id)
+    except httpx.TransportError as e:
+        logger.warning(
+            "Upstream unreachable", extra={"fields": {"upstream": upstream_base, "error": type(e).__name__}}
+        )
+        return error_response(502, "Upstream service unavailable", request_id)
+
+    return StreamingResponse(
+        _relay(upstream, str(url)),
         status_code=upstream.status_code,
-        headers=response_headers,
-        media_type=upstream.headers.get("content-type"),
+        headers=client_response_headers(upstream.headers),
+        background=BackgroundTask(upstream.aclose),
     )

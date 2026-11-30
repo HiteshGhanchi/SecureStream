@@ -5,72 +5,18 @@ import hashlib
 import hmac
 import json
 import time
-import uuid
 
-import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException
 
 from app import security
 from app.core.config import settings
-from app.security import JWKSCache, verify_access_token
+from app.security import verify_access_token
+from tests.tokens import KEY, OTHER_KEY, jwk, make_token
 
-KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-
-
-def jwk(key, kid: str) -> dict:
-    data = jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key(), as_dict=True)
-    return {**data, "kid": kid, "use": "sig", "alg": "RS256"}
-
-
-class FakeAuth:
-    def __init__(self) -> None:
-        self.keys = [jwk(KEY, "key-1")]
-        self.calls = 0
-        self.down = False
-
-    def handler(self, request: httpx.Request) -> httpx.Response:
-        self.calls += 1
-        if self.down:
-            raise httpx.ConnectError("auth is down")
-        return httpx.Response(200, json={"keys": self.keys})
-
-
-@pytest.fixture
-def fake_auth(monkeypatch) -> FakeAuth:
-    auth = FakeAuth()
-    cache = JWKSCache(
-        settings.auth_jwks_url,
-        ttl_seconds=300,
-        timeout_seconds=1,
-        min_refresh_seconds=30,
-        transport=httpx.MockTransport(auth.handler),
-    )
-    monkeypatch.setattr(security, "jwks_cache", cache)
-    return auth
-
-
-def token(key=KEY, kid="key-1", alg="RS256", typ="at+jwt", **overrides) -> str:
-    now = int(time.time())
-    claims = {
-        "iss": settings.jwt_issuer,
-        "aud": ["api-gateway", "media-service"],
-        "sub": "1",
-        "cid": 2,
-        "role": "creator",
-        "plan": "free",
-        "jti": str(uuid.uuid4()),
-        "iat": now,
-        "exp": now + 600,
-    }
-    claims.update(overrides)
-    claims = {k: v for k, v in claims.items() if v is not None}
-    headers = {"kid": kid, "typ": typ}
-    return jwt.encode(claims, key, algorithm=alg, headers=headers)
+token = make_token
 
 
 async def rejected(raw: str, match: str = "Invalid access token") -> None:
@@ -187,28 +133,3 @@ async def test_auth_down_keeps_using_cached_keys(fake_auth, monkeypatch) -> None
 
     assert identity.company_id == 2
     assert fake_auth.calls == 2
-
-
-def legacy_token(**claims) -> str:
-    payload = {"user_id": 1, "company_id": 2, "type": "access", "exp": int(time.time()) + 300, **claims}
-    return jwt.encode(payload, "legacy-test-secret", algorithm="HS256")
-
-
-async def test_legacy_hs256_rejected_by_default(fake_auth) -> None:
-    await rejected(legacy_token())
-
-
-async def test_legacy_hs256_accepted_behind_flag(fake_auth, monkeypatch) -> None:
-    monkeypatch.setattr(settings, "accept_legacy_hs256", True)
-    monkeypatch.setattr(settings, "jwt_secret", "legacy-test-secret")
-
-    identity = await verify_access_token(legacy_token())
-
-    assert (identity.user_id, identity.company_id) == (1, 2)
-    await rejected(legacy_token(type="refresh"), match="Wrong token type")
-    assert fake_auth.calls == 0
-
-
-def test_legacy_flag_requires_secret() -> None:
-    with pytest.raises(ValueError, match="JWT_SECRET"):
-        settings.__class__(accept_legacy_hs256=True, jwt_secret=None)
