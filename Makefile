@@ -22,6 +22,7 @@ setup: ## Create per-service virtualenvs and install Node dependencies
 		echo "==> $$s"; $(PYTHON) -m venv $$s/.venv && $$s/.venv/bin/pip install -q -r $$s/requirements-dev.txt; \
 	done
 	cd media-service && npm ci --ignore-scripts && npm run generate
+	cd video-processor && npm ci --ignore-scripts
 
 up: ## Build and start the stack, wait until every service is healthy
 	$(COMPOSE) up -d --build --wait --wait-timeout 300
@@ -46,6 +47,7 @@ test-unit: ## Unit tests for every service (no containers needed)
 		.venv/bin/pytest -q -m "not integration"
 	cd api-gateway && .venv/bin/pytest -q
 	cd media-service && npm test
+	cd video-processor && npm test
 
 test-integration: ## Integration tests against the compose databases
 	$(COMPOSE) exec -T auth-postgres psql -U postgres -tc \
@@ -65,6 +67,7 @@ lint: ## Lint and type check every service
 		echo "==> $$s"; (cd $$s && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy app) || exit 1; \
 	done
 	cd media-service && npm run lint && npm run typecheck
+	cd video-processor && npm run typecheck
 
 fmt: ## Auto-format Python code
 	@for s in $(PY_SERVICES); do (cd $$s && .venv/bin/ruff check --fix . && .venv/bin/ruff format .); done

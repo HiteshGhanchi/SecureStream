@@ -19,7 +19,10 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 # The Prisma CLI is a dev dependency that @prisma/client also lists as an optional peer, so npm
 # keeps it unless optional packages are omitted too. The runtime needs neither.
-RUN npm ci --omit=dev --omit=optional --ignore-scripts && npm cache clean --force
+# Install scripts stay off, except the Kafka client's: it downloads its prebuilt librdkafka binding.
+RUN npm ci --omit=dev --omit=optional --ignore-scripts \
+ && npm rebuild @confluentinc/kafka-javascript \
+ && npm cache clean --force
 COPY --from=build /app/dist ./dist
 USER node
 EXPOSE 8002

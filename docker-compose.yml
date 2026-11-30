@@ -106,7 +106,7 @@ services:
     command:
       - |
         set -e
-        for t in video.uploaded video.processing video.ready video.failed video.dlq playback.events; do
+        for t in video.uploaded video.processing video.ready video.failed video.deleted video.dlq playback.events; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9094 --create --if-not-exists \
             --topic "$$t" --partitions 3 --replication-factor 1
         done
@@ -225,6 +225,7 @@ services:
     build:
       context: ./media-service
       target: runtime
+    image: securestream-media-service
     environment:
       PORT: 8002
       DATABASE_URL: postgresql://${MEDIA_DB_USER:-postgres}:${MEDIA_DB_PASSWORD:-postgres}@media-postgres:5432/mediastream_db
@@ -247,6 +248,50 @@ services:
     depends_on:
       media-migrate:
         condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+      object-storage-init:
+        condition: service_completed_successfully
+
+  media-worker:
+    # Same image as media-service: publishes the outbox to Kafka and applies processor results.
+    image: securestream-media-service
+    command: ["node", "dist/worker.js"]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${MEDIA_DB_USER:-postgres}:${MEDIA_DB_PASSWORD:-postgres}@media-postgres:5432/mediastream_db
+      AUTH_JWKS_URL: http://auth:8000/auth/.well-known/jwks.json
+      KAFKA_BROKERS: kafka:9094
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT: http://object-storage:8333
+      AWS_ACCESS_KEY_ID: dev-only-access-key
+      AWS_SECRET_ACCESS_KEY: dev-only-secret-key-do-not-use-in-prod
+      S3_RAW_BUCKET: securestream-raw
+      S3_HLS_BUCKET: securestream-media
+    depends_on:
+      media-migrate:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+      object-storage-init:
+        condition: service_completed_successfully
+
+  video-processor:
+    build:
+      context: ./video-processor
+      dockerfile: Dockerfile.prod
+    restart: unless-stopped
+    environment:
+      KAFKA_BROKERS: kafka:9094
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT: http://object-storage:8333
+      AWS_ACCESS_KEY_ID: dev-only-access-key
+      AWS_SECRET_ACCESS_KEY: dev-only-secret-key-do-not-use-in-prod
+      S3_RAW_BUCKET: securestream-raw
+      S3_HLS_BUCKET: securestream-media
+    # On SIGTERM the current job is cancelled and its event redelivered; allow time to clean up.
+    stop_grace_period: 30s
+    depends_on:
       kafka-init:
         condition: service_completed_successfully
       object-storage-init:

@@ -36,6 +36,9 @@ jobs:
       - name: Type check
         run: npm run typecheck
 
+      - name: FFmpeg for the media tests
+        run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+
       - name: Tests
         run: npm test
 
@@ -54,4 +57,6 @@ jobs:
           if docker run --rm video-processor:ci > out.log 2>&1; then
             echo "worker started without configuration"; cat out.log; exit 1
           fi
-          grep -q "Missing required environment variables" out.log
+          grep -q "Missing or invalid environment variables" out.log
+          # The native Kafka client loads (its binary was fetched despite --ignore-scripts).
+          docker run --rm --entrypoint node video-processor:ci -e "require('@confluentinc/kafka-javascript')"
