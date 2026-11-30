@@ -1,21 +1,16 @@
 import base64
 import hashlib
 import time
-from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
 import httpx
-import jwt as pyjwt
 import pytest
 from joserfc import jwt as joserfc_jwt
 from joserfc.jwk import KeySet, OctKey, RSAKey
 
-from app.core.config import settings
-from app.models.db_models import RefreshToken
 from app.schemas.auth_schemas import OIDCClaims
 from app.services import auth_service, oidc_provider
-from tests.helpers import make_test_refresh_token
 
 
 def make_company():
@@ -24,95 +19,6 @@ def make_company():
     company.oidc_client_id = "client-id"
     company.oidc_client_secret = "client-secret"
     return company
-
-
-@pytest.mark.asyncio
-async def test_handle_refresh_valid_token():
-    fake_jti = "test-jti-123"
-    fake_token = make_test_refresh_token(user_id=1, company_id=2, jti=fake_jti)
-
-    fake_stored = RefreshToken(
-        jti=fake_jti,
-        user_id=1,
-        revoked=False,
-        expires_at=datetime.now(UTC) + timedelta(days=1),
-    )
-
-    mock_db = AsyncMock()
-
-    with patch.object(auth_service, "get_refresh_token_by_jti", new=AsyncMock(return_value=fake_stored)):
-        new_access_token = await auth_service.handle_refresh(mock_db, fake_token)
-
-    assert new_access_token is not None
-
-
-@pytest.mark.asyncio
-async def test_handle_refresh_expired_token():
-    fake_token = make_test_refresh_token(user_id=1, company_id=2, jti="test-jti-expired", expired=True)
-
-    mock_db = AsyncMock()
-
-    with pytest.raises(ValueError, match="expired"):
-        await auth_service.handle_refresh(mock_db, fake_token)
-
-
-@pytest.mark.asyncio
-async def test_handle_refresh_revoked_token():
-    fake_jti = "test-jti-revoked"
-    fake_token = make_test_refresh_token(user_id=1, company_id=2, jti=fake_jti)
-
-    fake_stored = RefreshToken(
-        jti=fake_jti,
-        user_id=1,
-        revoked=True,
-        expires_at=datetime.now(UTC) + timedelta(days=1),
-    )
-
-    mock_db = AsyncMock()
-
-    with pytest.raises(ValueError, match="revoked"):
-        with patch.object(auth_service, "get_refresh_token_by_jti", new=AsyncMock(return_value=fake_stored)):
-            await auth_service.handle_refresh(mock_db, fake_token)
-
-
-@pytest.mark.asyncio
-async def test_handle_refresh_unknown_jti():
-    fake_token = make_test_refresh_token(user_id=1, company_id=2, jti="test-jti-unknown")
-
-    mock_db = AsyncMock()
-
-    with pytest.raises(ValueError, match="revoked or unknown"):
-        with patch.object(auth_service, "get_refresh_token_by_jti", new=AsyncMock(return_value=None)):
-            await auth_service.handle_refresh(mock_db, fake_token)
-
-
-def test_create_access_token_contains_expected_payload():
-    token = auth_service.create_access_token(user_id=11, company_id=22)
-    payload = pyjwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
-
-    assert payload["user_id"] == 11
-    assert payload["company_id"] == 22
-    assert payload["type"] == "access"
-    assert payload["exp"] > datetime.now(UTC).timestamp()
-
-
-@pytest.mark.asyncio
-async def test_create_refresh_token_persists_matching_record():
-    mock_db = MagicMock()
-    mock_db.flush = AsyncMock()
-    token = await auth_service.create_refresh_token(mock_db, user_id=11, company_id=22)
-    payload = pyjwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
-
-    assert payload["type"] == "refresh"
-    assert isinstance(payload["jti"], str)
-    assert payload["jti"]
-    assert 6.9 < (payload["exp"] - datetime.now(UTC).timestamp()) / 86400 < 7.1
-    mock_db.add.assert_called_once()
-    stored = mock_db.add.call_args.args[0]
-    assert isinstance(stored, RefreshToken)
-    assert stored.jti == payload["jti"]
-    assert stored.user_id == 11
-    mock_db.flush.assert_awaited_once_with()
 
 
 def test_login_secrets_are_random_and_carry_company_id():
@@ -211,6 +117,23 @@ async def test_handle_login_callback_rejects_email_from_another_domain():
         with pytest.raises(auth_service.IdTokenError, match="domain"):
             await auth_service.handle_login_callback(AsyncMock(), 1, "code", "uri", NONCE, "verifier")
     create_user.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_handle_login_callback_rejects_deactivated_user():
+    company = make_company()
+    company.id = 1
+    company.domain = "companya.com"
+    claims = OIDCClaims(iss=ISSUER, sub="s", email="gone@companya.com", email_verified=True)
+    user = MagicMock(is_active=False)
+
+    with (
+        patch.object(auth_service, "get_company_by_id", new=AsyncMock(return_value=company)),
+        patch.object(auth_service, "exchange_code_for_claims", new=AsyncMock(return_value=claims)),
+        patch.object(auth_service, "get_or_create_oidc_user", new=AsyncMock(return_value=user)),
+    ):
+        with pytest.raises(auth_service.UserDeactivatedError):
+            await auth_service.handle_login_callback(AsyncMock(), 1, "code", "uri", NONCE, "verifier")
 
 
 # --- Full login exchange against a fake IdP served through httpx.MockTransport ---

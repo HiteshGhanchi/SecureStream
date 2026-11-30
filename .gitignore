@@ -21,6 +21,7 @@ src/generated/
 !.env.example
 *.pem
 *.key
+auth/.keys/
 
 # Editors / OS
 .vscode/

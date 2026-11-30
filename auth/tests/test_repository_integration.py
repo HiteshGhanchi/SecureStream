@@ -1,15 +1,11 @@
-from datetime import UTC, datetime, timedelta
-
 import pytest
 
 from app.models.db_models import Company
 from app.repositories.repository import (
-    create_refresh_token_record,
     get_company_by_domain,
     get_company_by_id,
     get_or_create_oidc_user,
     get_or_create_user,
-    get_refresh_token_by_jti,
 )
 
 pytestmark = pytest.mark.integration
@@ -117,81 +113,6 @@ async def test_get_or_create_user_returns_existing_user(db):
     assert user1.id == user2.id
     assert user1.email == user2.email
     assert user1.company_id == user2.company_id
-
-
-@pytest.mark.asyncio
-async def test_create_refresh_token_record_and_get_by_jti(db):
-    """Test that we can insert and retrieve a refresh token record by jti."""
-    company = Company(
-        domain="token.com",
-        oidc_issuer_url="https://issuer.token.com",
-        oidc_client_id="token-client",
-        oidc_client_secret="token-secret",
-    )
-    db.add(company)
-    await db.flush()
-
-    user = await get_or_create_user(db, company.id, "tokenuser@token.com")
-    await db.flush()
-
-    jti = "test-jti-12345"
-    expires_at = datetime.now(UTC) + timedelta(days=7)
-
-    record = await create_refresh_token_record(db, jti, user.id, expires_at)
-    await db.flush()
-
-    result = await get_refresh_token_by_jti(db, jti)
-
-    assert result is not None
-    assert result.id == record.id
-    assert result.jti == jti
-    assert result.user_id == user.id
-    assert result.revoked is False
-    assert result.expires_at == expires_at
-
-
-@pytest.mark.asyncio
-async def test_get_refresh_token_by_jti_returns_none_for_unknown_jti(db):
-    """Test that unknown jti returns None."""
-    result = await get_refresh_token_by_jti(db, "unknown-jti-xyz")
-    assert result is None
-
-
-@pytest.mark.asyncio
-async def test_revoked_refresh_token_is_readable(db):
-    """
-    Test that a revoked refresh token record can be read and its revoked
-    status is correctly set to True.
-    """
-    company = Company(
-        domain="revoked.com",
-        oidc_issuer_url="https://issuer.revoked.com",
-        oidc_client_id="revoked-client",
-        oidc_client_secret="revoked-secret",
-    )
-    db.add(company)
-    await db.flush()
-
-    user = await get_or_create_user(db, company.id, "revokeduser@revoked.com")
-    await db.flush()
-
-    jti = "revoked-jti-999"
-    expires_at = datetime.now(UTC) + timedelta(days=7)
-
-    # Create a refresh token record
-    record = await create_refresh_token_record(db, jti, user.id, expires_at)
-    await db.flush()
-
-    # Manually set revoked to True (simulating revocation)
-    record.revoked = True
-    await db.flush()
-
-    # Retrieve and verify revoked status
-    result = await get_refresh_token_by_jti(db, jti)
-
-    assert result is not None
-    assert result.jti == jti
-    assert result.revoked is True
 
 
 async def make_company(db, domain: str) -> Company:

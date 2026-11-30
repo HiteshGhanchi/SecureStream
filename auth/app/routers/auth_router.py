@@ -1,26 +1,43 @@
+import logging
 import secrets
+from datetime import UTC, datetime
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.db import get_db
-from app.schemas.auth_schemas import LoginInitRequest, LoginInitResponse
+from app.core.keys import get_jwks
+from app.schemas.auth_schemas import LoginInitRequest, LoginInitResponse, TokenResponse
 from app.services.auth_service import (
     IdTokenError,
     LoginSecrets,
+    UserDeactivatedError,
     build_authorization_url,
-    create_access_token,
-    create_refresh_token,
     get_company_for_domain,
     handle_login_callback,
-    handle_refresh,
 )
 from app.services.oidc_provider import IdPTimeoutError, IdPUnavailableError
+from app.services.token_service import (
+    IssuedRefreshToken,
+    RefreshTokenError,
+    Session,
+    logout,
+    rotate_refresh_token,
+    start_session,
+)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 LOGIN_COOKIE = "oauth_state"
+REFRESH_COOKIE = "refresh_token"
+# Both cookies are only ever needed by /auth/* endpoints, so the browser sends them nowhere else.
+COOKIE_PATH = "/auth"
+LOGIN_COOKIE_MAX_AGE = 600
 
 
 def encode_login_cookie(login: LoginSecrets) -> str:
@@ -35,6 +52,53 @@ def decode_login_cookie(value: str | None) -> LoginSecrets | None:
     if len(parts) != 3 or not all(parts):
         return None
     return LoginSecrets(state=parts[0], nonce=parts[1], code_verifier=parts[2])
+
+
+def set_refresh_cookie(response: Response, refresh: IssuedRefreshToken) -> None:
+    max_age = max(0, int((refresh.expires_at - datetime.now(UTC)).total_seconds()))
+    # Strict: only the app itself (same site) ever calls refresh and logout.
+    response.set_cookie(
+        key=REFRESH_COOKIE,
+        value=refresh.value,
+        max_age=max_age,
+        path=COOKIE_PATH,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="strict",
+    )
+
+
+def clear_refresh_cookie(response: Response) -> None:
+    response.delete_cookie(
+        REFRESH_COOKIE, path=COOKIE_PATH, httponly=True, secure=settings.cookie_secure, samesite="strict"
+    )
+
+
+def clear_login_cookie(response: Response) -> None:
+    response.delete_cookie(
+        LOGIN_COOKIE, path=COOKIE_PATH, httponly=True, secure=settings.cookie_secure, samesite="lax"
+    )
+
+
+def token_response(session: Session) -> JSONResponse:
+    body = TokenResponse(access_token=session.access.token, expires_in=session.access.expires_in)
+    response = JSONResponse(content=body.model_dump(), headers={"Cache-Control": "no-store"})
+    set_refresh_cookie(response, session.refresh)
+    return response
+
+
+def login_error_redirect(code: str) -> RedirectResponse:
+    separator = "&" if "?" in settings.login_error_redirect_url else "?"
+    url = f"{settings.login_error_redirect_url}{separator}{urlencode({'error': code})}"
+    response = RedirectResponse(url, status_code=303)
+    clear_login_cookie(response)
+    return response
+
+
+@router.get("/.well-known/jwks.json", include_in_schema=False)
+async def jwks() -> JSONResponse:
+    """Public keys that verify SecureStream access tokens (ADR 0002)."""
+    return JSONResponse(content=get_jwks(), headers={"Cache-Control": "public, max-age=300"})
 
 
 @router.post("/login-init", response_model=LoginInitResponse)
@@ -58,11 +122,14 @@ async def login_init(
     except IdPUnavailableError as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
 
+    # Lax, not Strict: the browser must send it on the top-level redirect back from the IdP.
     response.set_cookie(
         key=LOGIN_COOKIE,
         value=encode_login_cookie(login),
+        max_age=LOGIN_COOKIE_MAX_AGE,
+        path=COOKIE_PATH,
         httponly=True,
-        max_age=600,
+        secure=settings.cookie_secure,
         samesite="lax",
     )
 
@@ -71,21 +138,30 @@ async def login_init(
 
 @router.get("/callback")
 async def callback(
-    code: str,
-    state: str,
     request: Request,
-    response: Response,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
     db: AsyncSession = Depends(get_db),
-):
+) -> RedirectResponse:
+    """The IdP sends the browser here. Always redirects to the app, never returns tokens in a URL.
+
+    On success the refresh cookie is set and the app gets an access token from /auth/refresh.
+    On failure the app's login page receives `?error=<code>`.
+    """
+    if error is not None:
+        # The user cancelled or the IdP refused (OIDC Core 3.1.2.6); its text is not shown to users.
+        return login_error_redirect("idp_error")
+
     login = decode_login_cookie(request.cookies.get(LOGIN_COOKIE))
-    if login is None or not secrets.compare_digest(login.state, state):
-        raise HTTPException(status_code=400, detail="State mismatch or missing")
+    if code is None or state is None or login is None or not secrets.compare_digest(login.state, state):
+        return login_error_redirect("state_mismatch")
 
     try:
         _, company_id_str = state.split(":")
         company_id = int(company_id_str)
-    except (ValueError, IndexError) as e:
-        raise HTTPException(status_code=400, detail="Malformed state") from e
+    except (ValueError, IndexError):
+        return login_error_redirect("state_mismatch")
 
     redirect_uri = f"{settings.oidc_redirect_base_url}/auth/callback"
 
@@ -93,41 +169,65 @@ async def callback(
         user, _ = await handle_login_callback(
             db, company_id, code, redirect_uri, login.nonce, login.code_verifier
         )
+        session = await start_session(db, user)
+    except UserDeactivatedError:
+        return login_error_redirect("account_disabled")
     except IdTokenError as e:
-        raise HTTPException(status_code=401, detail=str(e)) from e
-    except IdPTimeoutError as e:
-        raise HTTPException(status_code=504, detail=str(e)) from e
-    except IdPUnavailableError as e:
-        raise HTTPException(status_code=502, detail=str(e)) from e
+        logger.warning("Login rejected for company %s: %s", company_id, e)
+        return login_error_redirect("login_rejected")
+    except IdPTimeoutError:
+        return login_error_redirect("idp_timeout")
+    except IdPUnavailableError:
+        return login_error_redirect("idp_unavailable")
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
+        logger.warning("Login failed for company %s: %s", company_id, e)
+        return login_error_redirect("login_failed")
 
     await db.commit()
 
-    access_token = create_access_token(user.id, company_id)
-    refresh_token = await create_refresh_token(db, user.id, company_id)
-    await db.commit()
-
-    response.set_cookie(
-        key="refresh_token",
-        value=refresh_token,
-        httponly=True,
-        max_age=7 * 24 * 60 * 60,
-        samesite="lax",
-    )
-
-    return {"access_token": access_token, "user_id": user.id, "email": user.email}
+    response = RedirectResponse(settings.login_success_redirect_url, status_code=303)
+    clear_login_cookie(response)
+    set_refresh_cookie(response, session.refresh)
+    return response
 
 
-@router.post("/refresh")
-async def refresh(request: Request, db: AsyncSession = Depends(get_db)):
-    refresh_token = request.cookies.get("refresh_token")
-    if refresh_token is None:
+@router.post("/refresh", response_model=TokenResponse)
+async def refresh(request: Request, db: AsyncSession = Depends(get_db)) -> JSONResponse:
+    """New access token plus a new refresh cookie; the old refresh token stops working."""
+    presented = request.cookies.get(REFRESH_COOKIE)
+    if presented is None:
         raise HTTPException(status_code=401, detail="No refresh token")
 
     try:
-        new_access_token = await handle_refresh(db, refresh_token)
-    except ValueError as e:
-        raise HTTPException(status_code=401, detail=str(e)) from e
+        session = await rotate_refresh_token(db, presented)
+    except RefreshTokenError as e:
+        # Keep any revocation the failed attempt triggered (reuse detection, inactive user).
+        await db.commit()
+        response = JSONResponse(status_code=401, content={"detail": str(e)})
+        clear_refresh_cookie(response)
+        return response
 
-    return {"access_token": new_access_token}
+    await db.commit()
+    return token_response(session)
+
+
+async def _logout(request: Request, db: AsyncSession, everywhere: bool) -> Response:
+    presented = request.cookies.get(REFRESH_COOKIE)
+    if presented is not None:
+        await logout(db, presented, everywhere=everywhere)
+        await db.commit()
+    response = Response(status_code=204)
+    clear_refresh_cookie(response)
+    return response
+
+
+@router.post("/logout", status_code=204)
+async def logout_current(request: Request, db: AsyncSession = Depends(get_db)) -> Response:
+    """End this browser's session. Idempotent."""
+    return await _logout(request, db, everywhere=False)
+
+
+@router.post("/logout-all", status_code=204)
+async def logout_everywhere(request: Request, db: AsyncSession = Depends(get_db)) -> Response:
+    """End every session of the signed-in user, on every device. Idempotent."""
+    return await _logout(request, db, everywhere=True)

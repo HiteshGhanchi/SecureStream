@@ -14,3 +14,9 @@ class OIDCClaims(BaseModel):
     sub: str
     email: EmailStr
     email_verified: bool = False
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "Bearer"  # noqa: S105 (a scheme name, not a secret)
+    expires_in: int

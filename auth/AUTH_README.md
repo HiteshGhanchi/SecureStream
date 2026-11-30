@@ -15,10 +15,11 @@ SAML is intentionally out of scope. OIDC is the supported federation protocol.
 - Exchange the authorization code for tokens.
 - Verify the IdP `id_token` with the IdP's JWKS.
 - JIT-provision users inside the correct company tenant.
-- Issue SecureStream access and refresh JWTs.
-- Persist refresh-token JTIs so refresh sessions can be revoked.
+- Issue SecureStream access tokens (RS256 JWTs) and opaque, rotating refresh tokens.
+- Publish the public keys that verify access tokens (JWKS).
+- End sessions: logout, logout everywhere, reuse detection, deactivated users.
 
-Other services will eventually trust SecureStream access tokens through an API gateway. Access-token verification middleware is intentionally not part of this module.
+The gateway and every other service verify access tokens themselves with the JWKS ([ADR 0002](../docs/adr/0002-service-trust-and-token-signing.md)); auth never needs to be called to check a token.
 
 ## Endpoints
 
@@ -55,54 +56,51 @@ Response shape:
 }
 ```
 
-The state cookie is `httpOnly`, `SameSite=Lax`, and expires after 600 seconds.
+The state cookie (state, nonce and PKCE verifier) is `httpOnly`, `SameSite=Lax` (it must survive the top-level redirect back from the IdP), `Path=/auth`, `Secure` unless `COOKIE_SECURE=false`, and expires after 600 seconds.
 
 ### `GET /auth/callback`
 
-Receives the browser redirect from the IdP after successful authentication.
+Receives the browser redirect from the IdP. It always answers with a `303` redirect to the
+app and never puts a token in a URL.
 
-Expected query parameters:
+1. If the IdP sent `error` (user cancelled, access denied), redirect to the error page.
+2. Compare the query-string `state` with the `oauth_state` cookie in constant time. A missing
+   or mismatched value is rejected before any database or IdP call.
+3. Load the company from the state, exchange the code at the discovered token endpoint with
+   the PKCE verifier, verify the ID token (signature via the IdP's JWKS, `iss`, `aud`, `azp`,
+   `exp`, `iat`, `nonce`, `email_verified`), check the email domain belongs to the company.
+4. Find or create the user by `(company, issuer, sub)`; deactivated users are refused.
+5. Start a session: store a new refresh token and set it as a cookie.
 
-- `code`: short-lived, single-use authorization code.
-- `state`: the state value sent during login initiation.
-
-The callback first compares the query-string state with the `oauth_state` cookie. A missing or mismatched value returns HTTP `400` before any database or IdP call is made.
-
-After state validation, the service:
-
-1. Recovers the company ID from state and loads the company.
-2. Exchanges the authorization code at the discovered `token_endpoint`.
-3. Sends `grant_type`, `code`, the exact same `redirect_uri`, client ID, and client secret.
-4. Fetches the discovered `jwks_uri` and verifies the IdP `id_token` signature.
-5. Validates the resulting `sub`, `email`, and `email_verified` claims through `OIDCClaims`.
-6. Finds or creates the user using `(company_id, email)`.
-7. Issues a SecureStream access JWT and refresh JWT.
-8. Stores the refresh-token JTI in the database before returning the JWT.
-
-The access token is returned in the JSON response. The refresh token is set as an httpOnly cookie.
+On success: redirect to `LOGIN_SUCCESS_REDIRECT_URL`. The app then calls `POST /auth/refresh`
+to get its first access token. On failure: redirect to `LOGIN_ERROR_REDIRECT_URL?error=<code>`
+with one of `idp_error`, `state_mismatch`, `login_rejected`, `account_disabled`,
+`idp_timeout`, `idp_unavailable`, `login_failed`. Details go to the log, not the browser.
+The `oauth_state` cookie is cleared in every case.
 
 ### `POST /auth/refresh`
 
-Uses the `refresh_token` httpOnly cookie to issue a new access token.
-
-The service independently handles these rejection cases:
-
-- Missing cookie.
-- Expired JWT.
-- Invalid signature or malformed JWT.
-- Wrong token type.
-- Unknown JTI.
-- Revoked JTI.
-
-A valid JWT is not sufficient by itself: its JTI must exist in `refresh_tokens` and must not be revoked.
-
-Response shape:
+Exchanges the `refresh_token` cookie for a new access token **and a new refresh token**; the
+presented one stops working (rotation).
 
 ```json
-{
-  "access_token": "<new SecureStream access JWT>"
-}
+{ "access_token": "<RS256 JWT>", "token_type": "Bearer", "expires_in": 600 }
 ```
+
+`401` (and the cookie is cleared) when the cookie is missing, unknown, expired or revoked, the
+user is deactivated, or the token was already used. A used token being presented again means
+someone holds a copy, so the whole session (token family) is revoked: the thief and the real
+user both have to sign in again.
+
+### `POST /auth/logout` and `POST /auth/logout-all`
+
+Use the refresh cookie. `logout` revokes the current session; `logout-all` revokes every session
+of the user on every device (only with a token that is still usable; an old one only ends its
+own session). Both answer `204`, clear the cookie and are idempotent.
+
+### `GET /auth/.well-known/jwks.json`
+
+The public keys that verify access tokens, cached by clients for 5 minutes.
 
 ## OIDC Flow
 
@@ -127,23 +125,50 @@ Decoding a JWT only reveals its payload. It does not prove that the IdP issued o
 
 ## Token Model
 
-SecureStream creates two JWT types using the configured signing secret:
+See [ADR 0002](../docs/adr/0002-service-trust-and-token-signing.md) for the reasoning.
 
 ### Access token
 
-- Short-lived; configured by `ACCESS_TOKEN_EXPIRE_MINUTES` and defaults to 30 minutes.
-- Claims: `user_id`, `company_id`, `type: access`, and `exp`.
-- Returned in the response body.
-- Intended for an `Authorization: Bearer` header when calling other services.
+- JWT signed **RS256** with auth's private key. Header: `alg: RS256`, `typ: at+jwt` (RFC 9068),
+  `kid` = RFC 7638 thumbprint of the public key.
+- Claims: `iss` (`JWT_ISSUER`), `aud` (`JWT_AUDIENCE`, a list of services), `sub` (user id as a
+  string), `cid` (company id), `role`, `plan`, `jti`, `iat`, `exp`.
+- `role` is `creator` and `plan` is `free` for everyone until roles (F8) and billing (F10) exist.
+- Lifetime `ACCESS_TOKEN_EXPIRE_MINUTES` (default 10). Not revocable; the short lifetime bounds
+  how long a deactivated user keeps access.
+- Returned in the response body; the app keeps it in memory and sends `Authorization: Bearer`.
 
 ### Refresh token
 
-- Long-lived; currently 7 days.
-- Claims: `user_id`, `company_id`, `type: refresh`, `jti`, and `exp`.
-- Stored in an httpOnly cookie.
-- Its JTI is persisted in `refresh_tokens` before the JWT is returned.
+- 256 random bits (`secrets.token_urlsafe(32)`), not a JWT. Only its SHA-256 hash is stored.
+- Cookie `refresh_token`: `httpOnly`, `SameSite=Strict`, `Path=/auth`, `Secure` unless
+  `COOKIE_SECURE=false`.
+- Rotated on every use. Each login starts a family; a token lives `REFRESH_TOKEN_IDLE_DAYS`
+  (7) unless used, and no family outlives `REFRESH_TOKEN_ABSOLUTE_DAYS` (30) from login.
+- Concurrent refreshes with the same token are serialised with `SELECT ... FOR UPDATE`: one
+  wins, the other counts as reuse and ends the session. The app must not refresh in parallel
+  (the F9 frontend shares one in-flight refresh between tabs).
 
-The database record is what makes revocation possible. A signed, unexpired refresh JWT with an unknown or revoked JTI is rejected.
+### Signing keys and rotation
+
+`JWT_PRIVATE_KEY_PATH` points to an RSA private key (PEM, at least 2048 bits). Start-up fails
+if it is missing or unusable. Create one with:
+
+```bash
+python generate_signing_key.py /path/to/signing-key.pem --public /path/to/signing-key.pub.pem
+```
+
+Dev compose does this on first start (`GENERATE_DEV_SIGNING_KEY=true`, written to the
+gitignored `auth/.keys/`). Never enable that elsewhere: each replica would invent its own key.
+
+To rotate:
+
+1. Generate a new key. Point `JWT_PRIVATE_KEY_PATH` at it and add the **old public key** to
+   `JWT_PREVIOUS_PUBLIC_KEY_PATHS`. Restart auth.
+2. New tokens carry the new `kid`; verifiers fetch the JWKS again when they see an unknown
+   `kid`, and old tokens still verify with the old public key.
+3. After one access-token lifetime plus the verifiers' JWKS cache time (10 + 5 minutes by
+   default), remove the old public key.
 
 ## Multi-Tenancy and Provisioning
 
@@ -158,7 +183,9 @@ The IdP authenticates identity but does not know SecureStream's application hier
 The module follows these boundaries:
 
 - `app/routers/auth_router.py`: HTTP concerns, dependency injection, cookies, response shaping, and status codes.
-- `app/services/auth_service.py`: OIDC orchestration, token creation and verification, and login provisioning flow.
+- `app/services/auth_service.py`: OIDC orchestration and login provisioning flow.
+- `app/services/token_service.py`: access-token signing, refresh-token rotation, reuse detection and logout.
+- `app/core/keys.py`: loading the signing key and building the JWKS.
 - `app/repositories/repository.py`: all SQLAlchemy queries and database persistence helpers.
 - `app/models/db_models.py`: SQLAlchemy table mappings and constraints.
 - `app/schemas/auth_schemas.py`: runtime-validated request, response, and OIDC claim models.
@@ -169,24 +196,18 @@ Keeping queries in repositories means the router does not need to know how data 
 
 ## Configuration
 
-Settings are loaded once through `pydantic-settings` in `app/core/config.py`. Environment variables are preferred in CI and deployment; a local `.env` file is supported.
+Settings are loaded once through `pydantic-settings` in `app/core/config.py`; see
+[`.env.example`](.env.example) for every variable with its default.
 
-Required settings:
+Required:
 
 ```dotenv
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/securestream
-JWT_SECRET=replace-with-a-local-secret
+JWT_PRIVATE_KEY_PATH=.keys/dev-signing-key.pem
 OIDC_REDIRECT_BASE_URL=http://localhost:8000
 ```
 
-Optional settings:
-
-```dotenv
-JWT_ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=30
-```
-
-Do not commit `.env` files or real client secrets.
+Do not commit `.env` files, keys or real client secrets.
 
 ## Async FastAPI and SQLAlchemy
 
@@ -210,7 +231,7 @@ FastAPI runs ordinary `def` route functions in a worker thread. For genuinely ex
 
 `await session.commit()` finalizes the transaction. The changes become visible to other connections and cannot be undone with a later rollback.
 
-Repositories use `flush()` when the caller needs generated IDs but should retain control of the larger transaction. The callback handler commits the user-provisioning work and the refresh-token record before completing the response.
+Repositories use `flush()` when the caller needs generated IDs but should retain control of the larger transaction. The callback handler commits the user-provisioning work and the refresh-token record before completing the response. A failed refresh still commits, so a revocation caused by reuse detection is kept.
 
 A rollback cancels the current uncommitted transaction. This is why transaction boundaries matter: related writes can succeed or fail together.
 
@@ -253,13 +274,15 @@ pytest tests/ -v -m integration
 
 The integration marker is registered in `pytest.ini`. The repository integration tests use the `db` fixture to create an async session, exercise repository functions without mocks, and isolate each test transaction. In CI, the tests run against an ephemeral PostgreSQL service container after migrations have been applied.
 
-Unit coverage includes:
+Tests create their own throwaway signing key (`tests/conftest.py`), so no key or secret is
+needed in the environment. Coverage includes:
 
-- Access-token payload and expiry.
-- Refresh-token creation and JTI persistence behavior.
-- Valid, expired, revoked, and unknown-JTI refresh paths.
-- Dynamic authorization URL construction.
-- Successful OIDC code exchange and token-endpoint failure.
+- Access-token header and claims, verified with the published JWKS; key rotation; algorithm
+  confusion; unusable keys refused.
+- Refresh rotation, reuse detection revoking the family, expiry, session limit, deactivated
+  users, logout and logout everywhere (integration, real Postgres).
+- Callback redirects and error codes, cookie attributes, refresh and logout endpoints.
+- ID-token verification with real keys, PKCE and nonce, the full code exchange against a fake IdP.
 
 The GitHub Actions workflow runs on pushes and pull requests affecting `auth/**`. It starts PostgreSQL, runs `alembic upgrade head`, runs unit tests excluding integration tests, and then runs the integration-marked tests.
 
@@ -284,6 +307,5 @@ auth/
 ## Out of Scope
 
 - SAML support.
-- Access-token verification middleware; that belongs in the future API gateway.
 - Browser E2E automation for Keycloak login.
 - Stress and load testing before multiple services exist.

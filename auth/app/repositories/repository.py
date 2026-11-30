@@ -1,4 +1,6 @@
-from sqlalchemy import select
+from datetime import datetime
+
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db_models import Company, RefreshToken, User
@@ -61,13 +63,40 @@ async def get_or_create_oidc_user(
     return user
 
 
-async def create_refresh_token_record(db: AsyncSession, jti: str, user_id: int, expires_at) -> RefreshToken:
-    refresh_token = RefreshToken(jti=jti, user_id=user_id, expires_at=expires_at)
-    db.add(refresh_token)
-    await db.flush()
-    return refresh_token
-
-
-async def get_refresh_token_by_jti(db: AsyncSession, jti: str) -> RefreshToken | None:
-    result = await db.execute(select(RefreshToken).where(RefreshToken.jti == jti))
+async def get_user_by_id(db: AsyncSession, user_id: int) -> User | None:
+    result = await db.execute(select(User).where(User.id == user_id))
     return result.scalar_one_or_none()
+
+
+async def add_refresh_token(db: AsyncSession, token: RefreshToken) -> RefreshToken:
+    db.add(token)
+    await db.flush()
+    return token
+
+
+async def get_refresh_token_by_hash(
+    db: AsyncSession, token_hash: str, for_update: bool = False
+) -> RefreshToken | None:
+    """Look a refresh token up by hash. With for_update, concurrent refreshes of the same
+    token are serialised, so exactly one of them rotates it and the other sees it as used."""
+    query = select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+    if for_update:
+        query = query.with_for_update()
+    result = await db.execute(query)
+    return result.scalar_one_or_none()
+
+
+async def revoke_refresh_family(db: AsyncSession, family_id: str, now: datetime) -> None:
+    await db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.family_id == family_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+
+
+async def revoke_user_refresh_tokens(db: AsyncSession, user_id: int, now: datetime) -> None:
+    await db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )

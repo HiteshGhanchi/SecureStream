@@ -39,7 +39,7 @@ jobs:
 
     env:
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/securestream_auth_test
-      JWT_SECRET: test-secret-not-real
+      JWT_PRIVATE_KEY_PATH: /tmp/ci-signing-key.pem
       OIDC_REDIRECT_BASE_URL: http://localhost:8000
 
     steps:
@@ -60,6 +60,9 @@ jobs:
 
       - name: Type check
         run: mypy app
+
+      - name: Signing key for alembic (tests make their own)
+        run: python generate_signing_key.py "$JWT_PRIVATE_KEY_PATH" --bits 2048
 
       - name: Migrations apply cleanly
         run: |
