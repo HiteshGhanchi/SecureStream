@@ -12,10 +12,9 @@ and a leaked copy can be traced back to the person who leaked it.
 
 | Folder | Service | Stack | State |
 |---|---|---|---|
-| [`auth/`](auth/AUTH_README.md) | Companies, users, SSO broker (OIDC per email domain), tokens | Python, FastAPI, SQLAlchemy, Alembic | Working; SSO callback bug fixed in F2 |
-| [`api-gateway/`](api-gateway/API_README.md) | Token check, rate limits, routing | Python, FastAPI, Redis | Working; single upstream until F3 |
-| `media-service/` | Videos, uploads, share links, playback | TypeScript, Express, Prisma | Skeleton (`/health`, `/ready`) until F4 |
-| `media-service/streamflow-core-backend/` | StreamFlow's backend, copied as is | TypeScript, Express, Prisma | Ported into `media-service/src/` in F4, then removed |
+| [`auth/`](auth/AUTH_README.md) | Companies, users, SSO broker (OIDC per email domain), RS256 tokens | Python, FastAPI, SQLAlchemy, Alembic | Working |
+| [`api-gateway/`](api-gateway/API_README.md) | Token check, rate limits, routing to auth and media | Python, FastAPI, Redis | Working |
+| [`media-service/`](media-service/MEDIA_README.md) | Videos, uploads, library; share links and playback from F7 | TypeScript, Express, Prisma | Working (F4); events published from F5 |
 | `video-processor/` | FFmpeg HLS worker (from StreamFlow) | TypeScript, Kafka | Copied as is; fixed in F2, hardened in F5 |
 | `frontend/` | Old React app (from StreamFlow) | React, Vite, hls.js | Reference only, does not build; replaced by a new app written from scratch in F9 |
 | `keycloak/` | Dev-only identity provider for sample tenant companies | Keycloak | Realms `companya`, `companyb` |

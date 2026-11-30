@@ -30,3 +30,4 @@ media-service. Video ids are UUIDv7 (time-ordered, index friendly).
 - A renamed user keeps the old name on videos uploaded before the rename. Acceptable.
 - A deactivated user can no longer obtain tokens (refresh is blocked), so no media-side sync is needed.
 - If a future feature needs live user data in bulk (an admin report), add a batch lookup endpoint on auth rather than a projection.
+- Implemented in F4: auth's access token carries an `email` claim, copied into `videos.uploader_display`.

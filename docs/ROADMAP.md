@@ -4,7 +4,7 @@ This file is the single source of truth for what we are building, in what order,
 and how we work. Anyone who clones the repo (on any machine, human or tool) should
 be able to pick up the next feature from here without any other context.
 
-Last updated: 2026-11-30 (F0 to F3b done).
+Last updated: 2026-11-30 (F0 to F4 done).
 
 ---
 
@@ -74,8 +74,8 @@ Do them in this order; the "needs" column is the hard dependency.
 | F2 | Fix known bugs | F1 | **Done** |
 | F3a | Auth: asymmetric tokens, refresh rotation, logout | F2 | **Done** |
 | F3b | Gateway: routing and trust | F3a | **Done** |
-| F4 | Media service | F3b | Next |
-| F5 | Outbox and hardened processor | F4 | |
+| F4 | Media service | F3b | **Done** |
+| F5 | Outbox and hardened processor | F4 | Next |
 | F6 | Adaptive streaming | F5 | |
 | F7 | Secure playback and share links | F6 | |
 | F7b | Leak tracing (first to cut if short on time) | F7 | |
@@ -147,7 +147,7 @@ network can reach them). Auth reaches Keycloak through `OIDC_BACKCHANNEL_REWRITE
 running compose stack: smoke probes, a full login through the gateway, and fail-open with Redis
 stopped. Details in `api-gateway/API_README.md`.
 
-### F4. Media service
+### F4. Media service (done)
 Port `media-service/streamflow-core-backend/` into `media-service/src/` (then delete it):
 Prisma schema with `company_id` on every table (videos, share links, recipients,
 outbox), one shared Prisma client, zod validation on every route, verify tokens via
@@ -158,8 +158,30 @@ view counts. Cross-tenant tests that must fail to read another company's data.
 Routes live under `/api/media/*` (the gateway forwards paths unchanged); verify tokens with
 `aud` containing `media-service`, `iss` `securestream-auth`, RS256 only, `typ: at+jwt`.
 
+Done, with these changes to the plan (details in `media-service/MEDIA_README.md`):
+- Share-link and recipient tables are **not** created yet: F7 designs them with its feature,
+  rather than an unused schema now. Tables now: `videos`, `outbox`.
+- Uploads are a presigned **POST** whose policy pins key, content type and size (no multipart:
+  a single POST covers files up to 5 GB, above the 2 GB default limit). Verified that SeaweedFS
+  enforces the policy.
+- `upload-complete` writes the `video.uploaded` outbox row in the same transaction (the relay
+  that publishes it is F5); delete writes `video.deleted`. Rows wait unpublished until F5.
+- View counts: the column exists and is returned; it is incremented by playback in F7 (an
+  increment endpoint now could be called by anyone to inflate counts).
+- Auth's access token gained an `email` claim (uploader display snapshot, ADR 0003).
+- Roles until F8: owner/admin manage all company videos, creators upload and manage their own,
+  viewers read. Unfinished uploads are listed only to their uploader.
+- Migrations run in a one-shot `media-migrate` compose service; the runtime image has no Prisma
+  CLI. The Prisma CLI's `effect` advisory is fixed with an npm override to `effect@3.22.5`.
+- Verified in the running stack: Keycloak login, upload through a presigned POST to SeaweedFS,
+  completion, outbox row, list/search, edit, delete with storage cleanup, and company B getting
+  404 on everything of company A.
+
 ### F5. Outbox and hardened processor
-Implement ADR 0004. Processor: idempotent (skip if already ready; deterministic output
+Implement ADR 0004: the relay publishing `outbox` rows (written since F4) and a consumer in
+media-service for processor results. The processor's raw SQL update of the old `"Video"` table no
+longer matches the schema (it was never run in compose); it is replaced by events here, using
+`raw_key` and `hls_prefix` from `video.uploaded` instead of rebuilding keys. Processor: idempotent (skip if already ready; deterministic output
 keys), retries with backoff, `video.dlq` with a reason, graceful SIGTERM shutdown,
 temp-file cleanup on every path, ffprobe validation, duration stored, status
 `uploaded → processing → ready | failed` reported via events. Use
@@ -196,6 +218,8 @@ protection for cookie-based endpoints.
 A new app written from scratch (decided 2026-11-29). The StreamFlow app copied into
 `frontend/` in F1 is not built on or copied from; it is deleted when the new app lands.
 Add the frontend CI workflow (lint, type check, tests, build) with the new app.
+Uploads POST straight to object storage (presigned, F4): configure bucket CORS for the app's
+origin so the browser can read the upload response.
 The new app covers:
 - Public: landing page (product, plans and pricing, security story), sign in by email
   that starts the SSO flow (no keycloak-js; the app talks to `/auth/*`).
@@ -284,15 +308,15 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
 - [x] Single upstream; downstream identity-header trust model (replaced by ADR 0002).
 - [x] Duplicate `date`/`server` response headers.
 
-### media-service / StreamFlow backend (F2 where marked, rest F4)
+### media-service / StreamFlow backend (F2 where marked, rest F4; the old backend is deleted)
 - [x] Full bearer token written to logs (`middleware/auth.ts`) (F2).
 - [x] A `PrismaClient` per file (3 pools) (F2).
-- [ ] JWT check has no `iss`/`aud` validation (removed in F4).
-- [ ] `upload/complete` trusts a client-supplied `fileKey`; storage key never saved; no size or content-type limit (F4).
-- [ ] JIT user upsert on every request, everyone becomes `creator`, global unique email (removed in F4).
-- [ ] `Dockerfile.prod` fetches unpinned `prisma`/`tsx` at build/run time; port 3000 vs 3001 mismatch (F4).
-- [ ] Debug endpoint `/api/test`; hot-reloaded `config.json` whose values are unused (F4).
-- [ ] 3 high npm advisories via the Prisma CLI's `effect` dependency (GHSA-7589-6fvf-x4pw); recheck in F4.
+- [x] JWT check has no `iss`/`aud` validation (removed in F4).
+- [x] `upload/complete` trusts a client-supplied `fileKey`; storage key never saved; no size or content-type limit (F4).
+- [x] JIT user upsert on every request, everyone becomes `creator`, global unique email (removed in F4).
+- [x] `Dockerfile.prod` fetches unpinned `prisma`/`tsx` at build/run time; port 3000 vs 3001 mismatch (F4).
+- [x] Debug endpoint `/api/test`; hot-reloaded `config.json` whose values are unused (F4).
+- [x] 3 high npm advisories via the Prisma CLI's `effect` dependency (GHSA-7589-6fvf-x4pw); recheck in F4. Fixed with an npm override to `effect@3.22.5`; drop it once Prisma ships a patched version.
 
 ### video-processor (F2 where marked, rest F5/F6)
 - [x] Reads `process.env.DATABASE_URL_None` (typo) (F2).
@@ -301,7 +325,7 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
 - [x] Env var names differ from the backend, with silent defaults (`admin`/`password`, wrong bucket names) (F2).
 - [ ] Not in compose (F5: it consumes the old Debezium topic until the outbox exists).
 - [ ] Errors swallowed and offset committed: failed videos stay `uploaded` forever; no retries, DLQ or idempotency (F5).
-- [ ] Rebuilds the raw object key from the title (breaks when titles are editable) (F4/F5).
+- [ ] Rebuilds the raw object key from the title (breaks when titles are editable) (F4/F5). The `video.uploaded` event now carries `raw_key`; the processor switches to it in F5.
 - [ ] Only SIGINT handled; Docker sends SIGTERM (F5).
 - [ ] Long transcodes exceed the KafkaJS session timeout → rebalances and duplicate work (F5).
 - [ ] `baseline` profile at level 3.0 is too low for 720p; upscales small sources (F6).
