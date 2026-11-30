@@ -4,7 +4,7 @@ This file is the single source of truth for what we are building, in what order,
 and how we work. Anyone who clones the repo (on any machine, human or tool) should
 be able to pick up the next feature from here without any other context.
 
-Last updated: 2026-11-29 (F0, F1 and F2 done).
+Last updated: 2026-11-30 (F0 to F3a done).
 
 ---
 
@@ -71,8 +71,8 @@ Do them in this order; the "needs" column is the hard dependency.
 | F0 | Repo foundation | — | **Done** |
 | F1 | Import StreamFlow code | F0 | **Done** |
 | F2 | Fix known bugs | F1 | **Done** |
-| F3a | Auth: asymmetric tokens, refresh rotation, logout | F2 | Next |
-| F3b | Gateway: routing and trust | F3a | |
+| F3a | Auth: asymmetric tokens, refresh rotation, logout | F2 | **Done** |
+| F3b | Gateway: routing and trust | F3a | Next |
 | F4 | Media service | F3b | |
 | F5 | Outbox and hardened processor | F4 | |
 | F6 | Adaptive streaming | F5 | |
@@ -103,7 +103,7 @@ Also add a CI workflow for `video-processor/` (done: type check, tests, build an
 image check). The copied frontend is not fixed in F2: it is replaced in F9 (decided 2026-11-29),
 and its CI workflow is added with the new app.
 
-### F3a. Auth: tokens
+### F3a. Auth: tokens (done)
 - Access tokens signed RS256 with a `kid`; JWKS at `/auth/.well-known/jwks.json`.
 - Claims: `iss`, `aud`, `sub`, `cid` (company), `role`, `plan`, `jti`, `iat`, `exp`; 10-minute lifetime.
 - Refresh tokens become opaque random strings stored hashed, rotated on every use, reuse
@@ -112,9 +112,22 @@ and its CI workflow is added with the new app.
   outside dev; `oauth_state` cleared.
 - Migration path: gateway accepts old HS256 tokens for one access-token lifetime behind a flag.
 
+Done as planned, plus: `typ: at+jwt` header and RFC 7638 `kid`; key rotation through
+`JWT_PREVIOUS_PUBLIC_KEY_PATHS`; a 30-day absolute session limit on refresh families;
+`/auth/logout-all`; `users.is_active` (deactivated users cannot sign in or refresh; F8 adds
+the admin action). The callback redirects to `LOGIN_SUCCESS_REDIRECT_URL` (the app then calls
+`/auth/refresh`) or `LOGIN_ERROR_REDIRECT_URL?error=<code>`. `role`/`plan` claims are
+placeholders (`creator`/`free`) until F8/F10. The gateway already verifies RS256 via the JWKS
+(otherwise nothing works until F3b); its legacy HS256 path is off by default. Dev Keycloak
+users now have fixed ids, so their `sub` survives a Keycloak restart: an existing dev
+database needs `make reset` once (or users relink after their `oidc_subject` is cleared).
+Verified end to end against dev Keycloak: login, callback, refresh, gateway, reuse detection,
+logout. Details in `auth/AUTH_README.md` and the notes in ADR 0002.
+
 ### F3b. Gateway
 - Route by prefix: `/auth/*` → auth, `/api/media/*` → media-service.
 - Forward the user's token (ADR 0002); never trust or forward client identity headers.
+- Delete the legacy HS256 path (`ACCEPT_LEGACY_HS256`, `JWT_SECRET`) from the gateway (RS256 verification itself landed in F3a).
 - Per-tenant and per-plan rate limits; decide and document fail-open vs fail-closed when Redis is down.
 - Request id generated or propagated, structured JSON logs.
 - Shared connection pool, explicit timeouts, clear 502/504; stream bodies; keep multiple
@@ -234,9 +247,11 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
   nonce and PKCE, require `email_verified`, key users by `(issuer, sub)`. Marked `KNOWN BUG` in the code.
 - [x] IdP HTTP errors (token endpoint, discovery) surface as 500; discovery and JWKS are
   fetched on every login with no caching or timeout (F2).
-- [ ] Callback returns JSON to the browser instead of redirecting to the app; cookies lack
+- [x] Callback returns JSON to the browser instead of redirecting to the app; cookies lack
   `Secure`; `oauth_state` cookie never cleared; no logout; refresh doesn't check the user is active (F3a).
-- [ ] HS256 shared secret signs access and refresh tokens (F3a, ADR 0002).
+- [x] HS256 shared secret signs access and refresh tokens (F3a, ADR 0002).
+- [x] Dev Keycloak users get a new random id (`sub`) whenever the container is recreated, which
+  locks them out once their account is linked to the old one (fixed ids in the realm imports, F3a).
 - [ ] `oidc_client_secret` stored in plain text (F8).
 - [ ] `login-init` 404 reveals which email domains are customers (F8, minor).
 - [x] Integration tests use `create_all`/`drop_all`, so they don't test migrations (CI does run them up/down/up) (F2).
@@ -332,7 +347,8 @@ make setup          # Python virtualenvs + npm install
 make up             # starts the stack, waits for every healthcheck
 make lint && make test
 ```
-Needs Docker with Compose v2, Python 3.12, Node 22+, `make`. If a host port is taken
+Needs Docker with Compose v2, Python 3.12, Node 22+, `make`. If `python3` is not 3.12, run
+`make setup PYTHON=python3.12`. If a host port is taken
 (for example a local Postgres on 5432), override it: `AUTH_DB_PORT=55432 make up` and
 `make test AUTH_DB_PORT=55432` (all overridable ports are in `.env.example`).
 

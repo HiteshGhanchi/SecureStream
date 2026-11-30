@@ -39,3 +39,20 @@ RS256 over EdDSA: universally supported by JWT libraries and managed gateways; s
 - Every service needs a small JWKS-caching verifier (PyJWT `PyJWKClient` in Python, `jose` in TypeScript).
 - Short access tokens bound revocation delay to 10 minutes.
 - Implemented in F3a (auth) and F3b (gateway).
+
+## Implementation notes (F3a, 2026-11-30)
+
+- `kid` is the RFC 7638 thumbprint of the public key; the token header carries `typ: at+jwt`
+  (RFC 9068) so an access token cannot be confused with any other JWT auth may sign later.
+- Key rotation: the previous public key stays in the JWKS (`JWT_PREVIOUS_PUBLIC_KEY_PATHS`)
+  until tokens it signed have expired; verifiers refetch the JWKS on an unknown `kid`,
+  throttled. Steps in `auth/AUTH_README.md`.
+- Refresh families also have an absolute lifetime (30 days from login), so rotation cannot
+  keep a session alive forever. Concurrent refreshes with one token are serialised with
+  `SELECT ... FOR UPDATE`; the loser counts as reuse, so the app must not refresh in parallel.
+- `role` and `plan` are placeholders (`creator`, `free`) until F8 and F10.
+- The gateway already verifies RS256 in F3a (otherwise logins would break until F3b); its
+  HS256 fallback exists behind `ACCEPT_LEGACY_HS256`, off by default, and is deleted in F3b.
+  Sources: [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519), [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638),
+  [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068),
+  [OAuth 2.0 Security BCP (RFC 9700) 4.14, refresh token rotation](https://www.rfc-editor.org/rfc/rfc9700#section-4.14).
