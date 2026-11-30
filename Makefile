@@ -2,6 +2,8 @@
 SHELL := /bin/bash
 PY_SERVICES := auth api-gateway
 COMPOSE := docker compose
+# Python 3.12 interpreter for the virtualenvs (override: make setup PYTHON=python3.12).
+PYTHON ?= python3
 
 # Integration tests reach the compose Postgres on the host port.
 AUTH_DB_PORT ?= 5432
@@ -15,7 +17,7 @@ help: ## Show this help
 
 setup: ## Create per-service virtualenvs and install Node dependencies
 	@for s in $(PY_SERVICES); do \
-		echo "==> $$s"; python3 -m venv $$s/.venv && $$s/.venv/bin/pip install -q -r $$s/requirements-dev.txt; \
+		echo "==> $$s"; $(PYTHON) -m venv $$s/.venv && $$s/.venv/bin/pip install -q -r $$s/requirements-dev.txt; \
 	done
 	cd media-service && npm ci --ignore-scripts
 
@@ -38,7 +40,7 @@ ps: ## Show service status
 test: test-unit test-integration ## Run all tests (integration needs `make up`)
 
 test-unit: ## Unit tests for every service (no containers needed)
-	cd auth && JWT_SECRET=test DATABASE_URL=$(AUTH_TEST_DB) OIDC_REDIRECT_BASE_URL=http://localhost:8000 \
+	cd auth && DATABASE_URL=$(AUTH_TEST_DB) \
 		.venv/bin/pytest -q -m "not integration"
 	cd api-gateway && .venv/bin/pytest -q
 	cd media-service && npm test
@@ -48,7 +50,7 @@ test-integration: ## Integration tests against the compose databases
 		"SELECT 1 FROM pg_database WHERE datname='securestream_auth_test'" | grep -q 1 || \
 		$(COMPOSE) exec -T auth-postgres psql -U postgres -c "CREATE DATABASE securestream_auth_test"
 	# The test fixtures apply the Alembic migrations themselves.
-	cd auth && JWT_SECRET=test DATABASE_URL=$(AUTH_TEST_DB) OIDC_REDIRECT_BASE_URL=http://localhost:8000 \
+	cd auth && DATABASE_URL=$(AUTH_TEST_DB) \
 		.venv/bin/pytest -q -m integration
 
 lint: ## Lint and type check every service
