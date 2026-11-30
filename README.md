@@ -52,11 +52,11 @@ make test AUTH_DB_PORT=55432
 
 | URL | What |
 |---|---|
-| http://localhost:8001 | API gateway (the only API entry point once F3 lands) |
-| http://localhost:8000 | Auth service (published only until F3 moves the OIDC callback behind the gateway) |
+| http://localhost:8001 | API gateway, the only API entry point (`/auth/*`, `/api/media/*`) |
 | http://localhost:8080 | Keycloak admin (dev credentials `admin` / `admin`) |
-| localhost:5432 / 5433 | auth-postgres / media-postgres |
-| localhost:9092 | Kafka (containers use `kafka:9094`) |
+| 127.0.0.1:5432 / 5433 | auth-postgres / media-postgres (host only) |
+| 127.0.0.1:6379 | Redis (host only) |
+| 127.0.0.1:9092 | Kafka, host only (containers use `kafka:9094`) |
 | http://localhost:8333 | S3 API (dev key in `infra/seaweedfs/s3.json`; anonymous access is denied) |
 
 Sample tenants (all passwords `TestPassword123!`, dev-only):
