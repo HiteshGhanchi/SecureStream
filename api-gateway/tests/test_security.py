@@ -191,7 +191,7 @@ async def test_auth_down_keeps_using_cached_keys(fake_auth, monkeypatch) -> None
 
 def legacy_token(**claims) -> str:
     payload = {"user_id": 1, "company_id": 2, "type": "access", "exp": int(time.time()) + 300, **claims}
-    return jwt.encode(payload, "legacy-secret-for-tests-0123456789", algorithm="HS256")
+    return jwt.encode(payload, "legacy-test-secret", algorithm="HS256")
 
 
 async def test_legacy_hs256_rejected_by_default(fake_auth) -> None:
@@ -200,7 +200,7 @@ async def test_legacy_hs256_rejected_by_default(fake_auth) -> None:
 
 async def test_legacy_hs256_accepted_behind_flag(fake_auth, monkeypatch) -> None:
     monkeypatch.setattr(settings, "accept_legacy_hs256", True)
-    monkeypatch.setattr(settings, "jwt_secret", "legacy-secret-for-tests-0123456789")
+    monkeypatch.setattr(settings, "jwt_secret", "legacy-test-secret")
 
     identity = await verify_access_token(legacy_token())
 

@@ -1,0 +1,3 @@
+# Findings gitleaks may ignore, by fingerprint. Only fake test values belong here.
+# Fake HS256 secret in a gateway unit test, already in history; the test now uses legacy-test-secret.
+04ff526cbe6d060a08af1175401c783b6d9e380d:api-gateway/tests/test_security.py:generic-api-key:203
