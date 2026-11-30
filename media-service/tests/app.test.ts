@@ -166,6 +166,7 @@ describe('config', () => {
       S3_HLS_BUCKET: 'hls',
       ALLOWED_CONTENT_TYPES: 'video/mp4, video/webm',
       AWS_ENDPOINT: '',
+      PLAYBACK_TOKEN_SECRET: 'x'.repeat(32),
     })
     expect(config.PORT).toBe(8002)
     expect(config.JWT_AUDIENCE).toBe('media-service')

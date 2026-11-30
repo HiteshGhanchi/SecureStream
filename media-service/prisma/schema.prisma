@@ -49,6 +49,9 @@ model Video {
   updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
   uploadedAt       DateTime?   @map("uploaded_at") @db.Timestamptz(6)
 
+  shareLinks ShareLink[]
+  sessions   PlaybackSession[]
+
   @@index([companyId, id(sort: Desc)])
   @@index([companyId, status])
   @@map("videos")
@@ -80,4 +83,74 @@ model ProcessedEvent {
 
   @@index([processedAt])
   @@map("processed_events")
+}
+
+// One link per external recipient (ADR 0001). The slug is the short link; the recipient proves
+// they own recipient_email with a one-time code before they can watch.
+model ShareLink {
+  id               String    @id @db.Uuid
+  companyId        Int       @map("company_id")
+  videoId          String    @map("video_id") @db.Uuid
+  video            Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  slug             String    @unique @db.VarChar(32)
+  recipientEmail   String    @map("recipient_email") @db.VarChar(320)
+  createdBy        Int       @map("created_by")
+  createdByDisplay String    @map("created_by_display") @db.VarChar(320)
+  expiresAt        DateTime? @map("expires_at") @db.Timestamptz(6)
+  maxViews         Int?      @map("max_views")
+  viewCount        Int       @default(0) @map("view_count")
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(6)
+  lastViewedAt     DateTime? @map("last_viewed_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  codes    ShareCode[]
+  sessions PlaybackSession[]
+
+  @@index([companyId, videoId])
+  @@map("share_links")
+}
+
+// One-time codes emailed to a share-link recipient. Only a keyed hash is stored.
+model ShareCode {
+  id         String    @id @db.Uuid
+  companyId  Int       @map("company_id")
+  linkId     String    @map("link_id") @db.Uuid
+  link       ShareLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  codeHash   String    @map("code_hash") @db.VarChar(64)
+  attempts   Int       @default(0)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([linkId, createdAt])
+  @@map("share_codes")
+}
+
+enum ViewerKind {
+  user // an employee of the video's company
+  recipient // an external share-link recipient
+}
+
+// One playback, from start to the last heartbeat: who watched, when, and how far.
+model PlaybackSession {
+  id                 String     @id @db.Uuid
+  companyId          Int        @map("company_id")
+  videoId            String     @map("video_id") @db.Uuid
+  video              Video      @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  viewerKind         ViewerKind @map("viewer_kind")
+  userId             Int?       @map("user_id")
+  shareLinkId        String?    @map("share_link_id") @db.Uuid
+  shareLink          ShareLink? @relation(fields: [shareLinkId], references: [id], onDelete: Cascade)
+  viewerEmail        String     @map("viewer_email") @db.VarChar(320)
+  // Whether this session counted as a view (reloads within a short window do not).
+  countedAsView      Boolean    @default(true) @map("counted_as_view")
+  startedAt          DateTime   @default(now()) @map("started_at") @db.Timestamptz(6)
+  lastHeartbeatAt    DateTime?  @map("last_heartbeat_at") @db.Timestamptz(6)
+  maxPositionSeconds Float      @default(0) @map("max_position_seconds")
+  watchedSeconds     Float      @default(0) @map("watched_seconds")
+
+  @@index([companyId, videoId, startedAt(sort: Desc)])
+  @@index([shareLinkId, startedAt(sort: Desc)])
+  @@index([videoId, userId, startedAt(sort: Desc)])
+  @@map("playback_sessions")
 }

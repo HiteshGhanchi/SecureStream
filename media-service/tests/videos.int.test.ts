@@ -19,7 +19,7 @@ const victor = { sub: '13', cid: 1, email: 'victor@companya.com', role: 'viewer'
 const mallory = { sub: '10', cid: 2, email: 'mallory@companyb.com', role: 'admin' } // same user id, other company
 
 beforeEach(async () => {
-  await db.$executeRawUnsafe('TRUNCATE videos, outbox, processed_events')
+  await db.$executeRawUnsafe('TRUNCATE videos, outbox, processed_events, share_links, share_codes, playback_sessions')
   storage = new FakeStorage()
   app = buildApp(db, storage)
 })

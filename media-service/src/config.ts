@@ -42,6 +42,29 @@ const schema = z.object({
   UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(3600),
   // Lifetime of the presigned poster and thumbnail URLs in API responses.
   IMAGE_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(3600),
+
+  // Playback and share links (ADR 0005). One secret signs playback tokens and recipient viewer
+  // tokens and keys the one-time-code hashes, each with its own derived key.
+  PLAYBACK_TOKEN_SECRET: z.string().min(32),
+  // Public addresses, for URLs handed to browsers and written in emails.
+  PUBLIC_API_BASE_URL: z.url().default('http://localhost:8001'),
+  PUBLIC_APP_URL: z.url().default('http://localhost:5173'),
+  PLAYBACK_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(300),
+  // Presigned segment URLs cannot be recalled: this bounds how long a revoked recipient can keep
+  // fetching segments they already had. Players reload the playlist when a segment URL expires.
+  SEGMENT_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(600),
+  VIEWER_TOKEN_TTL_SECONDS: z.coerce.number().int().min(300).max(86400).default(4 * 3600),
+  SHARE_CODE_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(600),
+  SHARE_CODE_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(5),
+  SHARE_CODES_PER_HOUR: z.coerce.number().int().min(1).max(50).default(5),
+  SHARE_CODE_RESEND_SECONDS: z.coerce.number().int().min(0).max(3600).default(60),
+  // A playback started again by the same viewer within this window does not count as another view.
+  VIEW_DEDUPE_MINUTES: z.coerce.number().int().min(0).max(1440).default(30),
+  HEARTBEAT_INTERVAL_SECONDS: z.coerce.number().int().min(5).max(120).default(10),
+
+  // Email (Mailpit in dev).
+  SMTP_URL: z.string().default('smtp://localhost:1025'),
+  MAIL_FROM: z.string().default('SecureStream <no-reply@securestream.local>'),
 })
 
 // The worker process (outbox relay and processor-result consumer) also needs Kafka.

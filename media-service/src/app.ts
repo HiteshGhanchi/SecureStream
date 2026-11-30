@@ -6,7 +6,11 @@ import { requireAuth, type Verifier } from './auth.js'
 import type { Config } from './config.js'
 import type { Db } from './db.js'
 import { errorHandler, notFoundHandler } from './errors.js'
+import type { Mailer } from './mailer.js'
+import { playbackRoutes } from './playback.js'
+import { recipientRoutes, sharingRoutes } from './sharing.js'
 import type { Storage } from './storage.js'
+import type { Tokens } from './tokens.js'
 import { videoRoutes } from './videos/routes.js'
 
 export interface AppDeps {
@@ -14,12 +18,14 @@ export interface AppDeps {
   db: Db
   storage: Storage
   verify: Verifier
+  tokens: Tokens
+  mailer: Mailer
 }
 
 // Same rule as the gateway: keep a sane incoming request id, otherwise make one.
 const VALID_REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/
 
-export function createApp({ config, db, storage, verify }: AppDeps): express.Express {
+export function createApp({ config, db, storage, verify, tokens, mailer }: AppDeps): express.Express {
   const app = express()
 
   app.disable('x-powered-by')
@@ -40,6 +46,14 @@ export function createApp({ config, db, storage, verify }: AppDeps): express.Exp
       // Never log tokens or cookies.
       redact: ['req.headers.authorization', 'req.headers.cookie'],
       autoLogging: { ignore: (req) => req.url === '/health' || req.url === '/ready' },
+      // Playback tokens are credentials in the path: log the route, not the token.
+      serializers: {
+        req: (req: { method: string; url: string; id: unknown }) => ({
+          id: req.id,
+          method: req.method,
+          url: req.url.replace(/(\/api\/media\/playback\/)[^/]+/, '$1[token]'),
+        }),
+      },
     }),
   )
   app.use(express.json({ limit: '100kb' }))
@@ -60,8 +74,12 @@ export function createApp({ config, db, storage, verify }: AppDeps): express.Exp
     }
   })
 
-  // Every API route needs a valid access token (ADR 0002). Paths match the gateway prefix.
-  app.use('/api/media/videos', requireAuth(verify), videoRoutes(db, storage, config))
+  const deps = { db, storage, config, tokens, mailer }
+  // Public: the credential is the playback token in the path, or the recipient's viewer token.
+  app.use('/api/media/playback', playbackRoutes(deps))
+  app.use('/api/media/share', recipientRoutes(deps))
+  // Everything else needs a valid access token (ADR 0002). Paths match the gateway prefix.
+  app.use('/api/media/videos', requireAuth(verify), videoRoutes(db, storage, config), sharingRoutes(deps))
 
   app.use(notFoundHandler)
   app.use(errorHandler)

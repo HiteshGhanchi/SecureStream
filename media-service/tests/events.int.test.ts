@@ -25,7 +25,7 @@ class RecordingPublisher implements Publisher {
 }
 
 beforeEach(async () => {
-  await db.$executeRawUnsafe('TRUNCATE videos, outbox, processed_events')
+  await db.$executeRawUnsafe('TRUNCATE videos, outbox, processed_events, share_links, share_codes, playback_sessions')
 })
 
 afterAll(async () => {

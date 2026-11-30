@@ -22,6 +22,24 @@ All routes need `Authorization: Bearer <access token>`. Errors are
 | `PATCH /api/media/videos/:id` | Change `title` and/or `description` | the uploader, owner, admin |
 | `DELETE /api/media/videos/:id` | Delete the storage objects, then the video; emit `video.deleted` | the uploader, owner, admin |
 
+| `POST /api/media/videos/:id/playback` | Start watching: playlist URL with a playback token, watermark text | everyone in the company |
+| `POST /api/media/videos/:id/shares` | Share with outside recipients: `{emails, expires_at?, max_views?, message?}`, one link each, invitation emailed | the uploader, owner, admin |
+| `GET /api/media/videos/:id/shares` | Links with status, views and progress | the uploader, owner, admin |
+| `DELETE /api/media/videos/:id/shares/:shareId` | Revoke a link (idempotent) | the uploader, owner, admin |
+| `GET /api/media/videos/:id/views` | Every playback: who, when, how far, completed | the uploader, owner, admin |
+
+Public (no access token; the gateway lets these subtrees through, rate-limited per IP):
+
+| Method and path | What |
+|---|---|
+| `GET /api/media/share/:slug` | Link landing page: status, who shared it, masked recipient. No title or poster. |
+| `POST /api/media/share/:slug/code` | Email a 6-digit code to the link's recipient |
+| `POST /api/media/share/:slug/verify` | `{code}` → viewer token for this link, title, poster |
+| `POST /api/media/share/:slug/playback` | With `Authorization: Bearer <viewer token>`: start watching |
+| `GET /api/media/playback/:token/master.m3u8` | Master playlist |
+| `GET /api/media/playback/:token/:rendition/index.m3u8` | Media playlist, segments as presigned URLs |
+| `POST /api/media/playback/:token/heartbeat` | `{position_seconds, playing}` every `heartbeat_interval_seconds` |
+
 A video of another company answers exactly like a video that does not exist (`404`). Unfinished
 uploads are listed only to their uploader.
 
@@ -53,6 +71,54 @@ A ready video also has `renditions` (`[{name, width, height}]`, highest first) a
 signed fresh in every response. Storage keys are never returned; playlists are served by the
 playback endpoint (F7).
 
+## Playback
+
+Implements [ADR 0005](../docs/adr/0005-playback-security.md).
+
+1. Starting playback (employee, or recipient with a viewer token) checks access, opens a
+   **playback session**, and returns `playlist_url`, `heartbeat_url`, `expires_at` and
+   `watermark.text` (the viewer's email). The URL carries a 5-minute **playback token** in its
+   path, bound to the session, video, company and viewer. Players cannot add headers, and with the
+   token in the path the master playlist's relative variant URIs resolve without rewriting.
+2. Every playlist request verifies the token and checks access **again**: the video still exists
+   and is ready; for a recipient, the link is not revoked or expired. A revoked recipient gets
+   `403 link_revoked` on the next playlist request.
+3. Media playlists are rewritten: each segment becomes a presigned GET URL valid for
+   `SEGMENT_URL_TTL_SECONDS` (10 minutes). Only segments of renditions the video has are signed;
+   other URI lines are dropped. Video bytes go straight from storage to the player.
+4. When the token or a segment URL expires, the player starts playback again (`401
+   playback_expired` from playlists).
+
+Views: each playback start counts once, except a restart by the same viewer within
+`VIEW_DEDUPE_MINUTES` (30). For links with `max_views`, the check and the increment are one
+statement, so concurrent starts cannot exceed the limit.
+
+Limits, stated plainly:
+- A presigned segment URL cannot be recalled. A revoked recipient keeps the segment URLs they
+  already received until they expire (at most 10 minutes), then gets nothing new.
+- The moving watermark and the missing download button are in the player (F9); they deter and
+  trace, they do not prevent copying. DRM is out of scope.
+
+## Share links
+
+One link per recipient, a 12-character base62 slug (about 71 bits). The recipient proves they
+own the address: `POST /code` emails a 6-digit code (expires in 10 minutes; only the newest code
+works; at most 5 per hour and one per minute per link). `POST /verify` allows 5 wrong tries per
+code, consumes the code once, and returns a **viewer token** scoped to that link (4 hours, never
+past the link's expiry). Codes are stored as an HMAC keyed by a key derived from
+`PLAYBACK_TOKEN_SECRET`. Playback tokens, viewer tokens and code hashes each use their own
+derived key, so one can never pass as another.
+
+Statuses: `active`, `revoked`, `expired`, `exhausted` (view limit reached; a reload within the
+window still plays), `unavailable` (video not ready or gone). Invitations and codes go out by SMTP
+(Mailpit in dev, inbox at http://localhost:8025). An invitation that fails to send still creates
+the link, with `email_sent: false`.
+
+Heartbeats update the session (furthest position; seconds watched, counted only while playing,
+at most 3 intervals per heartbeat; heartbeats faster than half the interval are ignored). Each
+heartbeat and each playback start is also written to the outbox and published to
+`playback.events` for analytics and usage metering.
+
 ## Data
 
 Prisma schema in [`prisma/schema.prisma`](prisma/schema.prisma), migrations in `prisma/migrations/`.
@@ -65,10 +131,14 @@ Prisma schema in [`prisma/schema.prisma`](prisma/schema.prisma), migrations in `
   Envelope fields `id, type, version, company_id (companyId), occurred_at, data`; `key` is the
   video id (Kafka message key). `published_at` is set when the worker has published the row.
 - `processed_events`: ids of events from the processor already applied (deduplication).
+- `share_links`, `share_codes`, `playback_sessions`: share links, one-time codes (hash only),
+  and playback sessions. All carry `company_id`, and all are deleted with their video.
 
 | Event | Data |
 |---|---|
 | `video.uploaded` v1 | `video_id, raw_key, hls_prefix, content_type, size_bytes, uploader_id` |
+| `playback.started` v1 → `playback.events` | `session_id, video_id, viewer_kind, user_id, share_link_id, counted_as_view` |
+| `playback.heartbeat` v1 → `playback.events` | `session_id, video_id, viewer_kind, position_seconds, playing` |
 | `video.ready` v1 (consumed) | `video_id, hls_playlist_key, duration_seconds`, and since F6 `poster_key, thumbnail_key, renditions` (optional) |
 | `video.deleted` v1 | `video_id, deleted_by` |
 

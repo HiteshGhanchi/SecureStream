@@ -3,6 +3,9 @@ import type { Logger } from 'pino'
 import type { Db } from './db.js'
 import { envelopeFromOutbox } from './events.js'
 
+/** Video events go to the topic named by their type; every playback event to playback.events. */
+export const topicFor = (type: string) => (type.startsWith('playback.') ? 'playback.events' : type)
+
 export interface OutgoingMessage {
   topic: string
   key: string
@@ -38,7 +41,7 @@ export async function relayBatch(db: Db, publisher: Publisher, batchSize: number
       const rows = await tx.outboxEvent.findMany({ where: { id: { in: ids } }, orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }] })
       await publisher.publish(
         rows.map((row) => ({
-          topic: row.type,
+          topic: topicFor(row.type),
           key: row.key,
           value: JSON.stringify(envelopeFromOutbox(row)),
           headers: { 'event-id': row.id, 'event-type': row.type, 'event-version': String(row.version) },

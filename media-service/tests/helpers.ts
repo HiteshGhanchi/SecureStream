@@ -6,7 +6,9 @@ import { createApp } from '../src/app.js'
 import { createVerifier } from '../src/auth.js'
 import { loadConfig, type Config } from '../src/config.js'
 import type { Db } from '../src/db.js'
+import type { Mail, Mailer } from '../src/mailer.js'
 import type { PresignedUpload, Storage, StoredObject } from '../src/storage.js'
+import { Tokens } from '../src/tokens.js'
 
 export const ISSUER = 'securestream-auth'
 const { publicKey, privateKey } = await generateKeyPair('RS256')
@@ -60,10 +62,28 @@ export const testConfig: Config = loadConfig({
   S3_HLS_BUCKET: 'hls',
   MAX_UPLOAD_BYTES: String(100 * 1024 * 1024),
   LOG_LEVEL: 'silent',
+  PLAYBACK_TOKEN_SECRET: 'test-secret-for-playback-tokens-0123456789',
 })
+
+export const tokens = new Tokens(testConfig.PLAYBACK_TOKEN_SECRET)
+
+export class FakeMailer implements Mailer {
+  sent: Mail[] = []
+  fail = false
+  async send(mail: Mail) {
+    if (this.fail) throw new Error('smtp down')
+    this.sent.push(mail)
+  }
+  /** The last 6-digit code emailed to an address. */
+  codeFor(email: string): string | undefined {
+    const mail = [...this.sent].reverse().find((m) => m.to === email && /code/i.test(m.subject))
+    return mail?.subject.match(/(\d{6})/)?.[1]
+  }
+}
 
 export class FakeStorage implements Storage {
   objects = new Map<string, StoredObject>()
+  texts = new Map<string, string>()
   presigned: { key: string; contentType: string; maxBytes: number }[] = []
   deleted: { rawKey: string; hlsPrefix: string }[] = []
   failDeletes = false
@@ -75,6 +95,10 @@ export class FakeStorage implements Storage {
 
   async headRaw(key: string): Promise<StoredObject | null> {
     return this.objects.get(key) ?? null
+  }
+
+  async getText(key: string): Promise<string | null> {
+    return this.texts.get(key) ?? null
   }
 
   async presignGet(key: string, ttlSeconds: number): Promise<string> {
@@ -95,6 +119,11 @@ export const noDb = new Proxy({} as Db, {
   },
 })
 
-export function buildApp(db: Db = noDb, storage: Storage = new FakeStorage(), config: Config = testConfig) {
-  return createApp({ config, db, storage, verify })
+export function buildApp(
+  db: Db = noDb,
+  storage: Storage = new FakeStorage(),
+  config: Config = testConfig,
+  mailer: Mailer = new FakeMailer(),
+) {
+  return createApp({ config, db, storage, verify, tokens, mailer })
 }

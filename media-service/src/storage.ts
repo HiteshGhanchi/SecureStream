@@ -31,8 +31,10 @@ export interface Storage {
   headRaw(key: string): Promise<StoredObject | null>
   /** Delete a video's raw object and every rendition object under its HLS prefix. Idempotent. */
   deleteVideoObjects(rawKey: string, hlsPrefix: string): Promise<void>
-  /** A short-lived GET URL for an object in the HLS bucket (images; playlists come in F7). */
+  /** A short-lived GET URL for an object in the HLS bucket (segments and images). */
   presignGet(key: string, ttlSeconds: number): Promise<string>
+  /** A small text object from the HLS bucket (playlists), or null if it does not exist. */
+  getText(key: string): Promise<string | null>
 }
 
 export const rawKeyFor = (companyId: number, videoId: string) => `raw/${companyId}/${videoId}`
@@ -80,6 +82,16 @@ export function createS3Storage(config: Config): Storage {
       return getSignedUrl(presigner, new GetObjectCommand({ Bucket: config.S3_HLS_BUCKET, Key: key }), {
         expiresIn: ttlSeconds,
       })
+    },
+
+    async getText(key) {
+      try {
+        const object = await s3.send(new GetObjectCommand({ Bucket: config.S3_HLS_BUCKET, Key: key }))
+        return (await object.Body?.transformToString('utf8')) ?? null
+      } catch (err) {
+        if (err instanceof S3ServiceException && (err.$metadata.httpStatusCode === 404 || err.name === 'NoSuchKey')) return null
+        throw err
+      }
     },
 
     async headRaw(key) {

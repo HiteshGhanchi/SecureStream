@@ -4,7 +4,9 @@ import { createApp } from './app.js'
 import { createVerifier, remoteKeySet } from './auth.js'
 import { loadConfig } from './config.js'
 import { createDb } from './db.js'
+import { createSmtpMailer } from './mailer.js'
 import { createS3Storage } from './storage.js'
+import { Tokens } from './tokens.js'
 
 // Fails fast, listing every invalid variable, before connecting to anything.
 const config = loadConfig()
@@ -16,6 +18,8 @@ const app = createApp({
   db,
   storage: createS3Storage(config),
   verify: createVerifier(remoteKeySet(config.AUTH_JWKS_URL), config.JWT_ISSUER, config.JWT_AUDIENCE),
+  tokens: new Tokens(config.PLAYBACK_TOKEN_SECRET),
+  mailer: createSmtpMailer(config.SMTP_URL, config.MAIL_FROM),
 })
 
 const server = app.listen(config.PORT, '0.0.0.0', () => {
