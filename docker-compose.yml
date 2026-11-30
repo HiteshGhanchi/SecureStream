@@ -176,6 +176,14 @@ services:
       COOKIE_SECURE: "false"
       LOGIN_SUCCESS_REDIRECT_URL: ${FRONTEND_URL:-http://localhost:5173}/
       LOGIN_ERROR_REDIRECT_URL: ${FRONTEND_URL:-http://localhost:5173}/login
+      PUBLIC_APP_URL: ${FRONTEND_URL:-http://localhost:5173}
+      CSRF_TRUSTED_ORIGINS: '["${FRONTEND_URL:-http://localhost:5173}", "http://localhost:8001"]'
+      # Envelope encryption of IdP client secrets. Dev-only key material.
+      SECRETS_KEKS: '{"dev-1": "${SECRETS_KEK:-dev-only-secrets-kek-do-not-use-in-prod}"}'
+      SECRETS_ACTIVE_KEK: dev-1
+      # Dev domains cannot publish real TXT records: verification uses simulated records.
+      DNS_VERIFICATION_MODE: simulated
+      SMTP_URL: smtp://mailpit:1025
       # The IdP sends the browser back through the gateway, the only published API port.
       OIDC_REDIRECT_BASE_URL: http://localhost:8001
       # The seeded issuers are http://localhost:8080 (what browsers use); auth itself reaches
@@ -193,6 +201,8 @@ services:
       auth-postgres:
         condition: service_healthy
       keycloak:
+        condition: service_healthy
+      mailpit:
         condition: service_healthy
 
   api-gateway:

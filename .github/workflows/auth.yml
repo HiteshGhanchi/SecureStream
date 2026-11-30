@@ -40,6 +40,8 @@ jobs:
     env:
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/securestream_auth_test
       JWT_PRIVATE_KEY_PATH: /tmp/ci-signing-key.pem
+      SECRETS_KEKS: '{"ci-1": "test-secret-kek-material-for-ci-0123456789"}'
+      SECRETS_ACTIVE_KEK: ci-1
       OIDC_REDIRECT_BASE_URL: http://localhost:8000
 
     steps:
