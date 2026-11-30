@@ -1,25 +1,69 @@
+import { randomUUID } from 'node:crypto'
 import express from 'express'
 import helmet from 'helmet'
 import { pinoHttp } from 'pino-http'
+import { requireAuth, type Verifier } from './auth.js'
+import type { Config } from './config.js'
+import type { Db } from './db.js'
+import { errorHandler, notFoundHandler } from './errors.js'
+import type { Storage } from './storage.js'
+import { videoRoutes } from './videos/routes.js'
 
-export function createApp(): express.Express {
+export interface AppDeps {
+  config: Config
+  db: Db
+  storage: Storage
+  verify: Verifier
+}
+
+// Same rule as the gateway: keep a sane incoming request id, otherwise make one.
+const VALID_REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/
+
+export function createApp({ config, db, storage, verify }: AppDeps): express.Express {
   const app = express()
 
   app.disable('x-powered-by')
   app.use(helmet())
+  app.use(
+    pinoHttp({
+      level: config.LOG_LEVEL,
+      genReqId: (req, res) => {
+        const incoming = req.headers['x-request-id']
+        const id = typeof incoming === 'string' && VALID_REQUEST_ID.test(incoming) ? incoming : randomUUID()
+        res.setHeader('X-Request-Id', id)
+        return id
+      },
+      customProps: (req) => {
+        const identity = (req as express.Request).identity
+        return identity ? { company_id: identity.companyId, user_id: identity.userId } : {}
+      },
+      // Never log tokens or cookies.
+      redact: ['req.headers.authorization', 'req.headers.cookie'],
+      autoLogging: { ignore: (req) => req.url === '/health' || req.url === '/ready' },
+    }),
+  )
   app.use(express.json({ limit: '100kb' }))
-  app.use(pinoHttp())
 
   // Liveness: the process is up.
   app.get('/health', (_req, res) => {
     res.status(200).json({ service: 'media-service', status: 'ok' })
   })
 
-  // Readiness: no external dependencies yet. The database check is added
-  // together with the Prisma schema in F4.
-  app.get('/ready', (_req, res) => {
-    res.status(200).json({ service: 'media-service', status: 'ok' })
+  // Readiness: the database answers.
+  app.get('/ready', async (req, res) => {
+    try {
+      await db.$queryRaw`SELECT 1`
+      res.status(200).json({ service: 'media-service', status: 'ok', database: 'up' })
+    } catch (err) {
+      req.log.warn({ err }, 'database not reachable')
+      res.status(503).json({ service: 'media-service', status: 'unavailable', database: 'down' })
+    }
   })
 
+  // Every API route needs a valid access token (ADR 0002). Paths match the gateway prefix.
+  app.use('/api/media/videos', requireAuth(verify), videoRoutes(db, storage, config))
+
+  app.use(notFoundHandler)
+  app.use(errorHandler)
   return app
 }

@@ -13,7 +13,8 @@ node_modules/
 dist/
 build/
 *.tsbuildinfo
-src/generated/
+# Generated Prisma clients (any service)
+**/src/generated/
 
 # Secrets and local env (only .env.example files are committed)
 .env

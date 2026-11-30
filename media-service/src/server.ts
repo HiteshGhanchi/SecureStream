@@ -1,14 +1,35 @@
 import 'dotenv/config'
+import { pino } from 'pino'
 import { createApp } from './app.js'
+import { createVerifier, remoteKeySet } from './auth.js'
+import { loadConfig } from './config.js'
+import { createDb } from './db.js'
+import { createS3Storage } from './storage.js'
 
-const port = Number(process.env['PORT'] ?? 8002)
-const server = createApp().listen(port, '0.0.0.0', () => {
-  console.log(JSON.stringify({ level: 'info', msg: 'media-service listening', port }))
+// Fails fast, listing every invalid variable, before connecting to anything.
+const config = loadConfig()
+const logger = pino({ level: config.LOG_LEVEL })
+const db = createDb(config.DATABASE_URL)
+
+const app = createApp({
+  config,
+  db,
+  storage: createS3Storage(config),
+  verify: createVerifier(remoteKeySet(config.AUTH_JWKS_URL), config.JWT_ISSUER, config.JWT_AUDIENCE),
+})
+
+const server = app.listen(config.PORT, '0.0.0.0', () => {
+  logger.info({ port: config.PORT }, 'media-service listening')
 })
 
 function shutdown(signal: string): void {
-  console.log(JSON.stringify({ level: 'info', msg: 'shutting down', signal }))
-  server.close(() => process.exit(0))
+  logger.info({ signal }, 'shutting down')
+  server.close(async () => {
+    await db.$disconnect()
+    process.exit(0)
+  })
+  // Do not hang forever on keep-alive connections.
+  setTimeout(() => process.exit(1), 10_000).unref()
 }
 
 process.on('SIGTERM', () => shutdown('SIGTERM'))

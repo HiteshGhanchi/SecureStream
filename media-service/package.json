@@ -4,32 +4,37 @@
   "main": "dist/server.js",
   "type": "module",
   "scripts": {
+    "generate": "prisma generate",
     "dev": "tsx watch src/server.ts",
-    "build": "tsc",
+    "build": "npm run generate && tsc",
     "start": "node dist/server.js",
+    "migrate": "prisma migrate deploy",
     "lint": "eslint .",
-    "typecheck": "tsc -p tsconfig.typecheck.json",
-    "test": "vitest run",
+    "typecheck": "npm run generate && tsc -p tsconfig.typecheck.json",
+    "test": "npm run generate && vitest run --project unit",
+    "test:integration": "npm run generate && vitest run --project integration",
     "test:watch": "vitest"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1180.0",
+    "@aws-sdk/s3-presigned-post": "^3.1180.0",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
-    "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "helmet": "^8.3.0",
+    "jose": "^6.2.18",
     "pg": "^8.23.0",
     "pino": "^10.3.1",
     "pino-http": "^11.0.0",
+    "uuid": "^14.0.3",
     "zod": "^4.4.3"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/node": "^26.3.0",
     "@types/pg": "^8.23.1",
@@ -45,5 +50,8 @@
   },
   "engines": {
     "node": ">=22"
+  },
+  "overrides": {
+    "effect": "3.22.5"
   }
 }

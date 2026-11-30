@@ -1,0 +1,58 @@
+// Typed configuration, validated once at start-up: a missing or malformed variable stops the
+// process with a list of every problem instead of failing on the first request.
+import { z } from 'zod'
+
+const csv = z
+  .string()
+  .transform((value) =>
+    value
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean),
+  )
+
+const schema = z.object({
+  PORT: z.coerce.number().int().positive().default(8002),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  DATABASE_URL: z.string().min(1),
+
+  // Access tokens from auth (ADR 0002).
+  AUTH_JWKS_URL: z.url(),
+  JWT_ISSUER: z.string().default('securestream-auth'),
+  JWT_AUDIENCE: z.string().default('media-service'),
+
+  // Object storage (SeaweedFS in dev, S3 later). Names shared with video-processor.
+  AWS_REGION: z.string().min(1),
+  // Address media-service uses for storage calls. Unset for AWS S3.
+  AWS_ENDPOINT: z.url().optional(),
+  // Address browsers use for presigned uploads, when it differs (dev: localhost vs container name).
+  AWS_PRESIGN_ENDPOINT: z.url().optional(),
+  AWS_ACCESS_KEY_ID: z.string().min(1),
+  AWS_SECRET_ACCESS_KEY: z.string().min(1),
+  S3_RAW_BUCKET: z.string().min(1),
+  S3_HLS_BUCKET: z.string().min(1),
+
+  // Uploads. Per-plan limits replace the single maximum in F10.
+  MAX_UPLOAD_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(2 * 1024 ** 3),
+  ALLOWED_CONTENT_TYPES: csv.default(['video/mp4', 'video/quicktime', 'video/webm', 'video/x-matroska']),
+  UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(3600),
+})
+
+export type Config = z.infer<typeof schema>
+
+export class ConfigError extends Error {}
+
+export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
+  // Treat empty strings as unset, so `FOO=` in an env file means "use the default".
+  const cleaned = Object.fromEntries(Object.entries(env).filter(([, value]) => value !== undefined && value !== ''))
+  const result = schema.safeParse(cleaned)
+  if (!result.success) {
+    const problems = result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+    throw new ConfigError(`Invalid configuration:\n  ${problems.join('\n  ')}`)
+  }
+  return result.data
+}
