@@ -16,23 +16,45 @@ video id, on the topic named after their type.
 |---|---|---|
 | consumes | `video.uploaded` v1 | `video_id, raw_key, hls_prefix, content_type, size_bytes, uploader_id` |
 | publishes | `video.processing` v1 | `video_id, attempt` (once per attempt) |
-| publishes | `video.ready` v1 | `video_id, hls_playlist_key, duration_seconds, width, height` |
+| publishes | `video.ready` v1 | `video_id, hls_playlist_key` (master), `poster_key, thumbnail_key, duration_seconds, width, height` (top rendition), `renditions: [{name, width, height, bandwidth}]` |
 | publishes | `video.failed` v1 | `video_id, code, reason` (`reason` is shown to users) |
 | publishes | `video.dlq` v1 | `original, reason, error, attempts` (for operators) |
 
 ## One job
 
 1. Publish `video.processing`.
-2. If `<hls_prefix>index.m3u8` already exists, the rendition is complete (the playlist is always
-   written last): publish `video.ready` from its metadata and stop. This makes redelivery cheap.
+2. If `<hls_prefix>master.m3u8` already exists, the output is complete (the master playlist is
+   always written last, with a JSON manifest as object metadata): publish `video.ready` from the
+   manifest and stop. This makes redelivery cheap.
 3. Download the raw object into a fresh temp directory.
 4. `ffprobe`: there must be a real video stream (cover art does not count), a positive duration,
    at most `MAX_DURATION_SECONDS`.
-5. `ffmpeg`: one H.264 (Main) / AAC rendition at most 720 lines high, never upscaled, even
-   dimensions, keyframes forced on `SEGMENT_SECONDS` boundaries, VOD playlist. F6 replaces this
-   with the full ladder.
-6. Upload segments, then the playlist with `duration-seconds`, `width`, `height` metadata.
+5. `ffmpeg`, one run for the whole ladder (see below), then one more for the poster and thumbnail.
+6. Upload every file, then `master.m3u8` with the manifest (duration and the rendition list with
+   the BANDWIDTH and RESOLUTION FFmpeg advertised).
 7. Publish `video.ready`. The temp directory is removed on every path.
+
+## Output
+
+```
+hls/<company_id>/<video_id>/
+  master.m3u8            one variant per rendition (BANDWIDTH, RESOLUTION, CODECS)
+  1080p/index.m3u8       VOD media playlist
+  1080p/seg_00000.ts ... MPEG-TS segments of SEGMENT_SECONDS (default 4)
+  720p/... 360p/...
+  poster.jpg             frame 10% in (at least 1 s), at most 720 lines
+  thumb.jpg              same frame, 320 wide
+```
+
+The ladder: 1080p (cap 6 Mbit/s), 720p (3 Mbit/s), 360p (0.9 Mbit/s), H.264 Main, CRF 21 capped
+by those maxrates, AAC 128 kbit/s stereo. Only rungs no larger than the source are produced
+(never upscaled); a source below 360p gets one rendition at its own size. Rungs go by the shorter
+side, so a 1080x1920 portrait video gets 1080p/720p/360p in portrait. Keyframes are forced on the
+same segment boundaries in every rendition, so segments line up and players switch at any segment.
+FFmpeg writes the measured peak bitrate (bounded by the cap) as BANDWIDTH.
+
+Speed: see [`docs/RESUME_FACTS.md`](../docs/RESUME_FACTS.md), measured with
+`scripts/benchmark.sh` (production image, whole ladder plus images).
 
 ## Failures
 
@@ -62,7 +84,8 @@ npm test
 Config, ffprobe parsing, the ffmpeg arguments, the process runner (exit codes, timeouts,
 cancellation), and the job logic with fakes (ready, idempotent skip, permanent failures,
 retries, dead-lettering, temp cleanup, shutdown). `tests/ffmpeg.test.ts` transcodes generated
-clips with real FFmpeg and is skipped where FFmpeg is not installed (CI installs it).
+clips with real FFmpeg (full ladder with aligned segments, no upscaling, a tiny portrait source
+without audio, images) and is skipped where FFmpeg is not installed (CI installs it).
 
 ## Image
 

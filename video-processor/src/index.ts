@@ -6,7 +6,7 @@ import { envelope, uploadedEvent } from './events'
 import { handleUploaded } from './job'
 import { createConsumer, createKafka, createPublisher } from './kafka'
 import { createLogger } from './log'
-import { AbortedError, probe, transcode } from './media'
+import { AbortedError, probe, transcode, type ProbeResult } from './media'
 import { createS3Storage } from './storage'
 
 // Fails fast, naming every missing variable, before connecting to anything.
@@ -25,11 +25,12 @@ async function main(): Promise<void> {
     log,
     media: {
       probe: (file: string, signal: AbortSignal) => probe(config.FFPROBE_PATH, file, config.MAX_DURATION_SECONDS, signal),
-      transcode: (input: string, output: string, signal: AbortSignal) =>
+      transcode: (input: string, output: string, probed: ProbeResult, signal: AbortSignal) =>
         transcode(
           config.FFMPEG_PATH,
           input,
           output,
+          probed,
           {
             segmentSeconds: config.SEGMENT_SECONDS,
             threads: config.FFMPEG_THREADS,

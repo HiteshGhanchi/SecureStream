@@ -1,17 +1,18 @@
 // Processing one video.uploaded event. At least once: a redelivered event finds the finished
 // rendition and only republishes the result. Permanent problems (not a video, too long, upload
 // gone) fail at once; anything else is retried with backoff, then dead-lettered.
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type { Config } from './config'
 import { envelope, type Publish, type UploadedEvent } from './events'
 import type { Logger } from './log'
-import { AbortedError, PermanentError, ProcessError, type ProbeResult } from './media'
-import type { ProcessorStorage, Rendition } from './storage'
+import { AbortedError, MASTER_PLAYLIST, parseMasterPlaylist, PermanentError, ProcessError, type ProbeResult, type Variant } from './media'
+import type { Manifest, ProcessorStorage, Rendition } from './storage'
 
 export interface MediaTools {
   probe(file: string, signal: AbortSignal): Promise<ProbeResult>
-  transcode(input: string, outputDir: string, signal: AbortSignal): Promise<void>
+  /** Writes every rendition, the master playlist, the poster and the thumbnail; returns the ladder used. */
+  transcode(input: string, outputDir: string, probed: ProbeResult, signal: AbortSignal): Promise<Variant[]>
 }
 
 export interface JobDeps {
@@ -24,11 +25,15 @@ export interface JobDeps {
 
 export type JobOutcome = 'ready' | 'failed' | 'dead_lettered'
 
-/** Output size of the single rendition: at most 720 lines, never upscaled, even dimensions. */
-export function outputSize(width: number, height: number): { width: number; height: number } {
-  const outHeight = Math.floor(Math.min(720, height) / 2) * 2
-  const outWidth = Math.round((width * outHeight) / height / 2) * 2
-  return { width: outWidth, height: outHeight }
+/** Joins the ladder that was requested with what the master playlist advertises for it. */
+export async function buildManifest(outputDir: string, variants: Variant[], durationSeconds: number): Promise<Manifest> {
+  const advertised = parseMasterPlaylist(await readFile(path.join(outputDir, MASTER_PLAYLIST), 'utf8'))
+  const renditions = variants.map((variant) => {
+    const entry = advertised.find((stream) => stream.uri === `${variant.name}/index.m3u8`)
+    if (!entry) throw new Error(`Master playlist has no entry for ${variant.name}`)
+    return { name: variant.name, width: entry.width, height: entry.height, bandwidth: entry.bandwidth }
+  })
+  return { durationSeconds, renditions }
 }
 
 export function backoffMs(attempt: number, baseMs: number): number {
@@ -69,17 +74,18 @@ async function processOnce(event: UploadedEvent, deps: JobDeps, signal: AbortSig
     await deps.storage.download(rawKey, input)
     const probed = await deps.media.probe(input, signal)
     const started = Date.now()
-    await deps.media.transcode(input, output, signal)
+    const variants = await deps.media.transcode(input, output, probed, signal)
+    const elapsed = Date.now() - started
     deps.log.info('transcoded', {
       video_id: videoId,
       duration_seconds: probed.durationSeconds,
-      transcode_ms: Date.now() - started,
-      ms_per_video_minute: Math.round((Date.now() - started) / (probed.durationSeconds / 60)),
+      source: `${probed.width}x${probed.height}`,
+      renditions: variants.map((v) => v.name),
+      transcode_ms: elapsed,
+      ms_per_video_minute: Math.round(elapsed / (probed.durationSeconds / 60)),
     })
-    return await deps.storage.uploadRendition(output, hlsPrefix, {
-      durationSeconds: probed.durationSeconds,
-      ...outputSize(probed.width, probed.height),
-    })
+    const manifest = await buildManifest(output, variants, probed.durationSeconds)
+    return await deps.storage.uploadRendition(output, hlsPrefix, manifest)
   } finally {
     // Every path, including errors and shutdown: nothing is left on the worker's disk.
     await rm(workDir, { recursive: true, force: true })
@@ -102,12 +108,16 @@ export async function handleUploaded(event: UploadedEvent, deps: JobDeps, signal
     try {
       await send('video.processing', { video_id: videoId, attempt })
       const rendition = await processOnce(event, deps, signal)
+      const top = rendition.renditions[0]
       await send('video.ready', {
         video_id: videoId,
         hls_playlist_key: rendition.playlistKey,
+        poster_key: rendition.posterKey,
+        thumbnail_key: rendition.thumbnailKey,
         duration_seconds: rendition.durationSeconds,
-        width: rendition.width,
-        height: rendition.height,
+        width: top?.width,
+        height: top?.height,
+        renditions: rendition.renditions,
       })
       return 'ready'
     } catch (err) {

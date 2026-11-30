@@ -1,12 +1,12 @@
-import { mkdtemp, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { OutgoingEvent, UploadedEvent } from '../src/events'
-import { backoffMs, handleUploaded, outputSize, type JobDeps } from '../src/job'
+import { backoffMs, handleUploaded, type JobDeps } from '../src/job'
 import { silentLogger } from '../src/log'
-import { AbortedError, PermanentError, ProcessError, type ProbeResult } from '../src/media'
-import type { ProcessorStorage, Rendition } from '../src/storage'
+import { AbortedError, PermanentError, ProcessError, selectVariants, type ProbeResult } from '../src/media'
+import { listFiles, renditionFromManifest, type Manifest, type ProcessorStorage, type Rendition } from '../src/storage'
 
 const VIDEO = '0190b6a0-0000-7000-8000-000000000001'
 const EVENT: UploadedEvent = {
@@ -39,9 +39,9 @@ class FakeStorage implements ProcessorStorage {
   async findRendition() {
     return this.rendition
   }
-  async uploadRendition(directory: string, prefix: string, info: Omit<Rendition, 'playlistKey'>) {
-    this.uploaded = (await readdir(directory)).sort()
-    this.rendition = { playlistKey: `${prefix}index.m3u8`, ...info }
+  async uploadRendition(directory: string, prefix: string, manifest: Manifest) {
+    this.uploaded = await listFiles(directory)
+    this.rendition = renditionFromManifest(prefix, manifest)
     return this.rendition
   }
 }
@@ -65,11 +65,22 @@ function deps(overrides: Partial<JobDeps> = {}): JobDeps {
         if (probeResult instanceof Error) throw probeResult
         return probeResult
       },
-      transcode: async (_input, output) => {
+      // Writes what ffmpeg would: a directory per rendition, the master playlist, the images.
+      transcode: async (_input, output, probed) => {
         const error = transcodeErrors.shift()
         if (error) throw error
-        await writeFile(path.join(output, 'seg_00000.ts'), 'ts')
-        await writeFile(path.join(output, 'index.m3u8'), '#EXTM3U')
+        const variants = selectVariants(probed.width, probed.height)
+        const master = ['#EXTM3U']
+        for (const v of variants) {
+          await mkdir(path.join(output, v.name))
+          await writeFile(path.join(output, v.name, 'index.m3u8'), '#EXTM3U')
+          await writeFile(path.join(output, v.name, 'seg_00000.ts'), 'ts')
+          master.push(`#EXT-X-STREAM-INF:BANDWIDTH=${(v.maxrateKbps + 128) * 1100},RESOLUTION=${v.width}x${v.height}`, `${v.name}/index.m3u8`)
+        }
+        await writeFile(path.join(output, 'master.m3u8'), master.join('\n'))
+        await writeFile(path.join(output, 'poster.jpg'), 'jpg')
+        await writeFile(path.join(output, 'thumb.jpg'), 'jpg')
+        return variants
       },
     },
     ...overrides,
@@ -96,19 +107,32 @@ describe('handleUploaded', () => {
     expect(published[0]!.event.data).toEqual({ video_id: VIDEO, attempt: 1 })
     expect(published[1]!.event.data).toEqual({
       video_id: VIDEO,
-      hls_playlist_key: `hls/3/${VIDEO}/index.m3u8`,
+      hls_playlist_key: `hls/3/${VIDEO}/master.m3u8`,
+      poster_key: `hls/3/${VIDEO}/poster.jpg`,
+      thumbnail_key: `hls/3/${VIDEO}/thumb.jpg`,
       duration_seconds: 12.5,
-      width: 1280,
-      height: 720,
+      width: 1920,
+      height: 1080,
+      renditions: [
+        { name: '1080p', width: 1920, height: 1080, bandwidth: 6740800 },
+        { name: '720p', width: 1280, height: 720, bandwidth: 3440800 },
+        { name: '360p', width: 640, height: 360, bandwidth: 1130800 },
+      ],
     })
-    expect(storage.uploaded).toEqual(['index.m3u8', 'seg_00000.ts'])
+    expect(storage.uploaded).toEqual([
+      '1080p/index.m3u8', '1080p/seg_00000.ts', '360p/index.m3u8', '360p/seg_00000.ts',
+      '720p/index.m3u8', '720p/seg_00000.ts', 'master.m3u8', 'poster.jpg', 'thumb.jpg',
+    ])
   })
 
   it('skips the work for a redelivered event whose rendition is complete', async () => {
-    storage.rendition = { playlistKey: `hls/3/${VIDEO}/index.m3u8`, durationSeconds: 9, width: 640, height: 360 }
+    storage.rendition = renditionFromManifest(`hls/3/${VIDEO}/`, {
+      durationSeconds: 9,
+      renditions: [{ name: '360p', width: 640, height: 360, bandwidth: 1130800 }],
+    })
     expect(await handleUploaded(EVENT, deps(), signal())).toBe('ready')
     expect(storage.downloads).toBe(0)
-    expect(published[1]!.event.data).toMatchObject({ duration_seconds: 9, width: 640 })
+    expect(published[1]!.event.data).toMatchObject({ duration_seconds: 9, width: 640, hls_playlist_key: `hls/3/${VIDEO}/master.m3u8` })
   })
 
   it('fails at once, without retrying, when the file is not a usable video', async () => {
@@ -161,7 +185,7 @@ describe('handleUploaded', () => {
     const slow = deps({
       media: {
         probe: async () => ({ durationSeconds: 1, width: 10, height: 10, hasAudio: false }),
-        transcode: async (_i, _o, s) =>
+        transcode: async (_i, _o, _p, s) =>
           new Promise((_resolve, reject) => s.addEventListener('abort', () => reject(new AbortedError()))),
       },
     })
@@ -174,13 +198,6 @@ describe('handleUploaded', () => {
 })
 
 describe('helpers', () => {
-  it('outputSize caps at 720 lines, never upscales, keeps even sizes', () => {
-    expect(outputSize(1920, 1080)).toEqual({ width: 1280, height: 720 })
-    expect(outputSize(640, 360)).toEqual({ width: 640, height: 360 })
-    expect(outputSize(1080, 1920)).toEqual({ width: 406, height: 720 })
-    expect(outputSize(853, 481)).toEqual({ width: 852, height: 480 })
-  })
-
   it('backoff grows exponentially with jitter', () => {
     for (let i = 0; i < 20; i++) {
       expect(backoffMs(1, 1000)).toBeGreaterThanOrEqual(500)

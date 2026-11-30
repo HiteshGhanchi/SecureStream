@@ -1,11 +1,13 @@
 // Real ffprobe and ffmpeg on a generated clip. Skipped where FFmpeg is not installed (CI and the
 // production image have it).
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { buildManifest } from '../src/job'
 import { PermanentError, probe, transcode } from '../src/media'
+import { listFiles } from '../src/storage'
 
 const ffmpeg = process.env['FFMPEG_PATH'] ?? 'ffmpeg'
 const ffprobe = process.env['FFPROBE_PATH'] ?? 'ffprobe'
@@ -22,44 +24,79 @@ const available = (() => {
 describe.runIf(available)('with real FFmpeg', () => {
   const signal = new AbortController().signal
 
-  async function clip(width: number, height: number, seconds: number): Promise<string> {
+  async function clip(width: number, height: number, seconds: number, audio = true): Promise<string> {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'clip-'))
     const file = path.join(dir, 'clip.mp4')
     execFileSync(ffmpeg, [
       '-hide_banner', '-loglevel', 'error',
-      '-f', 'lavfi', '-i', `testsrc=size=${width}x${height}:rate=25:duration=${seconds}`,
-      '-f', 'lavfi', '-i', `sine=frequency=440:duration=${seconds}`,
-      '-c:v', 'libx264', '-c:a', 'aac', '-shortest', file,
+      '-f', 'lavfi', '-i', `testsrc2=size=${width}x${height}:rate=25:duration=${seconds}`,
+      ...(audio ? ['-f', 'lavfi', '-i', `sine=frequency=440:duration=${seconds}`, '-c:a', 'aac', '-shortest'] : []),
+      '-c:v', 'libx264', '-preset', 'ultrafast', file,
     ])
     return file
   }
 
-  it('probes, transcodes to HLS with 4 s segments, and never upscales', async () => {
-    const input = await clip(640, 360, 9)
+  async function transcodeClip(width: number, height: number, seconds: number, audio = true) {
+    const input = await clip(width, height, seconds, audio)
     const probed = await probe(ffprobe, input, 3600, signal)
-    expect(probed).toMatchObject({ width: 640, height: 360, hasAudio: true })
-    expect(probed.durationSeconds).toBeGreaterThan(8.5)
-
     const out = await mkdtemp(path.join(os.tmpdir(), 'hls-'))
-    await transcode(ffmpeg, input, out, { segmentSeconds: 4, threads: 2, timeoutMs: 120_000 }, signal)
+    const variants = await transcode(ffmpeg, input, out, probed, { segmentSeconds: 4, threads: 2, timeoutMs: 300_000 }, signal)
+    return { probed, out, variants }
+  }
 
-    const files = (await readdir(out)).sort()
-    expect(files).toEqual(['index.m3u8', 'seg_00000.ts', 'seg_00001.ts', 'seg_00002.ts'])
-    const playlist = await readFile(path.join(out, 'index.m3u8'), 'utf8')
-    expect(playlist).toContain('#EXT-X-PLAYLIST-TYPE:VOD')
-    expect(playlist).toContain('#EXT-X-ENDLIST')
-    const durations = [...playlist.matchAll(/#EXTINF:([\d.]+)/g)].map((m) => Number(m[1]))
-    expect(durations.slice(0, -1).every((d) => Math.abs(d - 4) < 0.1)).toBe(true)
-    const segment = await probe(ffprobe, path.join(out, 'seg_00000.ts'), 3600, signal)
-    expect([segment.width, segment.height]).toEqual([640, 360])
+  const segmentDurations = async (playlist: string) =>
+    [...(await readFile(playlist, 'utf8')).matchAll(/#EXTINF:([\d.]+)/g)].map((m) => Number(m[1]))
+
+  it('writes the full ladder with a master playlist, aligned segments and images', async () => {
+    const { probed, out, variants } = await transcodeClip(1920, 1080, 9)
+    expect(probed).toMatchObject({ width: 1920, height: 1080, hasAudio: true })
+    expect(variants.map((v) => v.name)).toEqual(['1080p', '720p', '360p'])
+
+    const files = await listFiles(out)
+    for (const name of ['1080p', '720p', '360p']) {
+      expect(files).toEqual(expect.arrayContaining([`${name}/index.m3u8`, `${name}/seg_00000.ts`, `${name}/seg_00002.ts`]))
+    }
+    expect(files).toEqual(expect.arrayContaining(['master.m3u8', 'poster.jpg', 'thumb.jpg']))
+
+    // Same segment boundaries in every rendition: players can switch at any segment.
+    const durations = await Promise.all(['1080p', '720p', '360p'].map((n) => segmentDurations(path.join(out, n, 'index.m3u8'))))
+    expect(durations[1]).toEqual(durations[0])
+    expect(durations[2]).toEqual(durations[0])
+    expect(durations[0]!.slice(0, -1).every((d) => Math.abs(d - 4) < 0.1)).toBe(true)
+
+    const manifest = await buildManifest(out, variants, probed.durationSeconds)
+    expect(manifest.renditions.map((r) => [r.name, r.width, r.height])).toEqual([
+      ['1080p', 1920, 1080],
+      ['720p', 1280, 720],
+      ['360p', 640, 360],
+    ])
+    // BANDWIDTH is the measured peak bitrate, bounded by the rung cap: lower rungs advertise less.
+    const bandwidths = manifest.renditions.map((r) => r.bandwidth)
+    expect(bandwidths[0]).toBeGreaterThan(bandwidths[1]!)
+    expect(bandwidths[1]).toBeGreaterThan(bandwidths[2]!)
+    expect(bandwidths[0]).toBeLessThanOrEqual((6000 + 128) * 1000 * 1.2)
+
+    const segment = await probe(ffprobe, path.join(out, '720p', 'seg_00001.ts'), 3600, signal)
+    expect([segment.width, segment.height, segment.hasAudio]).toEqual([1280, 720, true])
+    const size = (file: string) =>
+      execFileSync(ffprobe, ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', path.join(out, file)])
+        .toString()
+        .trim()
+    expect(size('poster.jpg')).toBe('1280,720')
+    expect(size('thumb.jpg')).toBe('320,180')
+  }, 300_000)
+
+  it('never upscales: a 360p source gets only 360p', async () => {
+    const { variants, out } = await transcodeClip(640, 360, 3)
+    expect(variants.map((v) => v.name)).toEqual(['360p'])
+    expect((await listFiles(out)).filter((f) => f.endsWith('index.m3u8'))).toEqual(['360p/index.m3u8'])
   }, 120_000)
 
-  it('scales tall sources down to 720 lines', async () => {
-    const input = await clip(1920, 1080, 2)
-    const out = await mkdtemp(path.join(os.tmpdir(), 'hls-'))
-    await transcode(ffmpeg, input, out, { segmentSeconds: 4, threads: 2, timeoutMs: 120_000 }, signal)
-    const segment = await probe(ffprobe, path.join(out, 'seg_00000.ts'), 3600, signal)
-    expect([segment.width, segment.height]).toEqual([1280, 720])
+  it('handles a tiny portrait source without audio', async () => {
+    const { variants, out } = await transcodeClip(240, 320, 3, false)
+    expect(variants.map((v) => `${v.name} ${v.width}x${v.height}`)).toEqual(['240p 240x320'])
+    const segment = await probe(ffprobe, path.join(out, '240p', 'seg_00000.ts'), 3600, signal)
+    expect([segment.width, segment.height, segment.hasAudio]).toEqual([240, 320, false])
   }, 120_000)
 
   it('rejects a file that is not a video as a permanent error', async () => {
