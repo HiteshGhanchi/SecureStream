@@ -8,6 +8,8 @@ PYTHON ?= python3
 # Integration tests reach the compose Postgres on the host port.
 AUTH_DB_PORT ?= 5432
 AUTH_TEST_DB := postgresql+asyncpg://postgres:postgres@localhost:$(AUTH_DB_PORT)/securestream_auth_test
+MEDIA_DB_PORT ?= 5433
+MEDIA_TEST_DB := postgresql://postgres:postgres@localhost:$(MEDIA_DB_PORT)/mediastream_test
 
 .DEFAULT_GOAL := help
 .PHONY: help setup up down reset logs ps test test-unit test-integration lint fmt hooks
@@ -19,7 +21,7 @@ setup: ## Create per-service virtualenvs and install Node dependencies
 	@for s in $(PY_SERVICES); do \
 		echo "==> $$s"; $(PYTHON) -m venv $$s/.venv && $$s/.venv/bin/pip install -q -r $$s/requirements-dev.txt; \
 	done
-	cd media-service && npm ci --ignore-scripts
+	cd media-service && npm ci --ignore-scripts && npm run generate
 
 up: ## Build and start the stack, wait until every service is healthy
 	$(COMPOSE) up -d --build --wait --wait-timeout 300
@@ -52,6 +54,11 @@ test-integration: ## Integration tests against the compose databases
 	# The test fixtures apply the Alembic migrations themselves.
 	cd auth && DATABASE_URL=$(AUTH_TEST_DB) \
 		.venv/bin/pytest -q -m integration
+	$(COMPOSE) exec -T media-postgres psql -U postgres -tc \
+		"SELECT 1 FROM pg_database WHERE datname='mediastream_test'" | grep -q 1 || \
+		$(COMPOSE) exec -T media-postgres psql -U postgres -c "CREATE DATABASE mediastream_test"
+	# The vitest global setup applies the Prisma migrations itself.
+	cd media-service && DATABASE_URL=$(MEDIA_TEST_DB) npm run test:integration
 
 lint: ## Lint and type check every service
 	@for s in $(PY_SERVICES); do \

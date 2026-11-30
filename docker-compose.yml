@@ -209,21 +209,44 @@ services:
       redis:
         condition: service_healthy
 
+  media-migrate:
+    # Applies media-service's Prisma migrations once, then exits.
+    build:
+      context: ./media-service
+      target: migrate
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://${MEDIA_DB_USER:-postgres}:${MEDIA_DB_PASSWORD:-postgres}@media-postgres:5432/mediastream_db
+    depends_on:
+      media-postgres:
+        condition: service_healthy
+
   media-service:
     build:
       context: ./media-service
+      target: runtime
     environment:
       PORT: 8002
       DATABASE_URL: postgresql://${MEDIA_DB_USER:-postgres}:${MEDIA_DB_PASSWORD:-postgres}@media-postgres:5432/mediastream_db
-    # Not published: reached through the gateway once F3 adds routing.
+      AUTH_JWKS_URL: http://auth:8000/auth/.well-known/jwks.json
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT: http://object-storage:8333
+      # Browsers upload straight to storage with presigned POSTs, at its published address.
+      AWS_PRESIGN_ENDPOINT: http://localhost:${S3_PORT:-8333}
+      # Dev identity from infra/seaweedfs/s3.json.
+      AWS_ACCESS_KEY_ID: dev-only-access-key
+      AWS_SECRET_ACCESS_KEY: dev-only-secret-key-do-not-use-in-prod
+      S3_RAW_BUCKET: securestream-raw
+      S3_HLS_BUCKET: securestream-media
+    # Not published: reached only through the gateway (/api/media/*).
     expose:
       - "8002"
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8002/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
     depends_on:
-      media-postgres:
-        condition: service_healthy
+      media-migrate:
+        condition: service_completed_successfully
       kafka-init:
         condition: service_completed_successfully
       object-storage-init:
