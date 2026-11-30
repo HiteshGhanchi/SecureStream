@@ -40,6 +40,8 @@ const schema = z.object({
     .default(2 * 1024 ** 3),
   ALLOWED_CONTENT_TYPES: csv.default(['video/mp4', 'video/quicktime', 'video/webm', 'video/x-matroska']),
   UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(3600),
+  // Lifetime of the presigned poster and thumbnail URLs in API responses.
+  IMAGE_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(3600),
 })
 
 // The worker process (outbox relay and processor-result consumer) also needs Kafka.

@@ -48,6 +48,11 @@ for display.
 `pending_upload` → `uploaded` → `processing` → `ready` | `failed`. The last three come from the
 processor's events (see Worker). `failure_reason` is a readable sentence for users.
 
+A ready video also has `renditions` (`[{name, width, height}]`, highest first) and
+`thumbnail_url` / `poster_url`: presigned GET URLs valid for `IMAGE_URL_TTL_SECONDS` (1 hour),
+signed fresh in every response. Storage keys are never returned; playlists are served by the
+playback endpoint (F7).
+
 ## Data
 
 Prisma schema in [`prisma/schema.prisma`](prisma/schema.prisma), migrations in `prisma/migrations/`.
@@ -64,6 +69,7 @@ Prisma schema in [`prisma/schema.prisma`](prisma/schema.prisma), migrations in `
 | Event | Data |
 |---|---|
 | `video.uploaded` v1 | `video_id, raw_key, hls_prefix, content_type, size_bytes, uploader_id` |
+| `video.ready` v1 (consumed) | `video_id, hls_playlist_key, duration_seconds`, and since F6 `poster_key, thumbnail_key, renditions` (optional) |
 | `video.deleted` v1 | `video_id, deleted_by` |
 
 Every query filters by the caller's `company_id`. Search escapes `%`, `_` and `\`.
@@ -81,7 +87,8 @@ Every query filters by the caller's `company_id`. Search escapes `%`, `_` and `\
   Each event is applied in one transaction with its id inserted into `processed_events`, so a
   redelivered event changes nothing. Only the video of the company named in the envelope is
   touched; statuses never move backwards (`ready` and `failed` only from `uploaded`/`processing`).
-  A `video.ready` whose playlist key is outside the video's own prefix is rejected. A `video.ready`
+  A `video.ready` with any key (playlist, poster, thumbnail) outside the video's own prefix is
+  rejected. A `video.ready`
   for a video deleted meanwhile removes the renditions the processor just wrote. Malformed events
   are logged and skipped; database or storage errors make the event be delivered again.
 

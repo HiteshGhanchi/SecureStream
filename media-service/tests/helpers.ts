@@ -77,6 +77,10 @@ export class FakeStorage implements Storage {
     return this.objects.get(key) ?? null
   }
 
+  async presignGet(key: string, ttlSeconds: number): Promise<string> {
+    return `http://localhost:8333/hls/${key}?expires=${ttlSeconds}&signature=test`
+  }
+
   async deleteVideoObjects(rawKey: string, hlsPrefix: string): Promise<void> {
     if (this.failDeletes) throw new Error('storage down')
     this.deleted.push({ rawKey, hlsPrefix })

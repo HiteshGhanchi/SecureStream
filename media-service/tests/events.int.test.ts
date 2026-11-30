@@ -134,7 +134,7 @@ describe('outbox relay', () => {
 function event(type: ProcessorEvent['type'], videoId: string, data: object = {}, companyId = 1): ProcessorEvent {
   const defaults = {
     'video.processing': { attempt: 1 },
-    'video.ready': { hls_playlist_key: `hls/${companyId}/${videoId}/index.m3u8`, duration_seconds: 12.6, width: 1280, height: 720 },
+    'video.ready': { hls_playlist_key: `hls/${companyId}/${videoId}/master.m3u8`, duration_seconds: 12.6, width: 1280, height: 720 },
     'video.failed': { code: 'invalid_media', reason: 'No video stream' },
   }[type]
   return processorEvent.parse({
@@ -158,7 +158,31 @@ describe('processor results', () => {
     expect(await apply(event('video.ready', video.id))).toBe('applied')
 
     const ready = await db.video.findUniqueOrThrow({ where: { id: video.id } })
-    expect(ready).toMatchObject({ status: 'ready', hlsPlaylistKey: `hls/1/${video.id}/index.m3u8`, durationSeconds: 13 })
+    expect(ready).toMatchObject({ status: 'ready', hlsPlaylistKey: `hls/1/${video.id}/master.m3u8`, durationSeconds: 13 })
+    expect(ready.posterKey).toBeNull()
+  })
+
+  it('stores the poster, thumbnail and rendition ladder from a ready event', async () => {
+    const video = await addVideo('processing')
+    const prefix = `hls/1/${video.id}/`
+    const renditions = [
+      { name: '1080p', width: 1920, height: 1080, bandwidth: 6740800 },
+      { name: '360p', width: 640, height: 360, bandwidth: 1130800 },
+    ]
+    const ready = event('video.ready', video.id, { poster_key: `${prefix}poster.jpg`, thumbnail_key: `${prefix}thumb.jpg`, renditions })
+    expect(await apply(ready)).toBe('applied')
+    expect(await db.video.findUniqueOrThrow({ where: { id: video.id } })).toMatchObject({
+      posterKey: `${prefix}poster.jpg`,
+      thumbnailKey: `${prefix}thumb.jpg`,
+      renditions,
+    })
+  })
+
+  it('rejects a poster or thumbnail key outside the video prefix', async () => {
+    const video = await addVideo()
+    expect(await apply(event('video.ready', video.id, { poster_key: 'hls/2/other/poster.jpg' }))).toBe('rejected')
+    expect(await apply(event('video.ready', video.id, { thumbnail_key: `hls/1/${video.id}x/thumb.jpg` }))).toBe('rejected')
+    expect(await statusOf(video.id)).toBe('uploaded')
   })
 
   it('records a failure with its reason', async () => {

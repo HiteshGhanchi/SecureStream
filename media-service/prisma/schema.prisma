@@ -36,7 +36,12 @@ model Video {
   sizeBytes        BigInt      @map("size_bytes")
   // Chosen by the server, never by the client: raw/<company_id>/<video_id>.
   rawKey           String      @map("raw_key") @db.VarChar(512)
+  // Master playlist of the HLS ladder, poster and thumbnail, all under hls/<company_id>/<video_id>/.
   hlsPlaylistKey   String?     @map("hls_playlist_key") @db.VarChar(512)
+  posterKey        String?     @map("poster_key") @db.VarChar(512)
+  thumbnailKey     String?     @map("thumbnail_key") @db.VarChar(512)
+  // [{name, width, height, bandwidth}] as advertised in the master playlist, highest first.
+  renditions       Json?
   durationSeconds  Int?        @map("duration_seconds")
   failureReason    String?     @map("failure_reason") @db.VarChar(1000)
   viewCount        Int         @default(0) @map("view_count")

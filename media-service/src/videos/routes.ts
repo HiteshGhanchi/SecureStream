@@ -40,7 +40,14 @@ const listQuery = z.object({
 
 const videoId = z.uuid()
 
-export function serializeVideo(video: Video) {
+interface RenditionJson {
+  name: string
+  width: number
+  height: number
+}
+
+export function serializeVideo(video: Video, images: { thumbnail: string | null; poster: string | null }) {
+  const renditions = Array.isArray(video.renditions) ? (video.renditions as unknown as RenditionJson[]) : []
   return {
     id: video.id,
     title: video.title,
@@ -51,6 +58,10 @@ export function serializeVideo(video: Video) {
     content_type: video.contentType,
     size_bytes: Number(video.sizeBytes),
     duration_seconds: video.durationSeconds,
+    renditions: renditions.map(({ name, width, height }) => ({ name, width, height })),
+    // Presigned, short-lived: the bucket is private (ADR 0005).
+    thumbnail_url: images.thumbnail,
+    poster_url: images.poster,
     view_count: video.viewCount,
     failure_reason: video.failureReason,
     created_at: video.createdAt.toISOString(),
@@ -78,6 +89,12 @@ async function findInCompany(db: Db | Prisma.TransactionClient, id: string, iden
 
 export function videoRoutes(db: Db, storage: Storage, config: Config): Router {
   const router = Router()
+
+  const sign = (key: string | null) => (key ? storage.presignGet(key, config.IMAGE_URL_TTL_SECONDS) : Promise.resolve(null))
+  const present = async (video: Video) => {
+    const [thumbnail, poster] = await Promise.all([sign(video.thumbnailKey), sign(video.posterKey)])
+    return serializeVideo(video, { thumbnail, poster })
+  }
 
   // Start an upload: create the row, return a presigned POST to storage. The server picks the key.
   router.post('/uploads', async (req, res) => {
@@ -116,7 +133,7 @@ export function videoRoutes(db: Db, storage: Storage, config: Config): Router {
 
     req.log.info({ video_id: id, size_bytes: body.sizeBytes }, 'upload started')
     res.status(201).json({
-      video: serializeVideo(video),
+      video: await present(video),
       upload: { method: 'POST', url: upload.url, fields: upload.fields, expires_at: upload.expiresAt.toISOString() },
     })
   })
@@ -129,7 +146,7 @@ export function videoRoutes(db: Db, storage: Storage, config: Config): Router {
     const video = await findInCompany(db, id, identity)
     if (video.uploaderId !== identity.userId) throw new HttpError(403, 'forbidden', 'Only the uploader can do this')
     if (video.status !== 'pending_upload') {
-      res.json({ video: serializeVideo(video) })
+      res.json({ video: await present(video) })
       return
     }
 
@@ -171,7 +188,7 @@ export function videoRoutes(db: Db, storage: Storage, config: Config): Router {
     })
 
     req.log.info({ video_id: id, size_bytes: stored.sizeBytes }, 'upload completed')
-    res.json({ video: serializeVideo(updated) })
+    res.json({ video: await present(updated) })
   })
 
   // The company's library, newest first, with keyset pagination on the time-ordered id.
@@ -205,7 +222,7 @@ export function videoRoutes(db: Db, storage: Storage, config: Config): Router {
     })
     const page = rows.slice(0, query.limit)
     res.json({
-      items: page.map(serializeVideo),
+      items: await Promise.all(page.map(present)),
       next_cursor: rows.length > query.limit ? (page.at(-1)?.id ?? null) : null,
     })
   })
@@ -213,7 +230,7 @@ export function videoRoutes(db: Db, storage: Storage, config: Config): Router {
   router.get('/:id', async (req, res) => {
     const identity = identityOf(req)
     const video = await findInCompany(db, parseId(req.params['id']), identity)
-    res.json({ video: serializeVideo(video) })
+    res.json({ video: await present(video) })
   })
 
   router.patch('/:id', async (req, res) => {
@@ -227,7 +244,7 @@ export function videoRoutes(db: Db, storage: Storage, config: Config): Router {
     if (body.title !== undefined) data.title = body.title
     if (body.description !== undefined) data.description = body.description
     await db.video.updateMany({ where: { id, companyId: identity.companyId }, data })
-    res.json({ video: serializeVideo(await findInCompany(db, id, identity)) })
+    res.json({ video: await present(await findInCompany(db, id, identity)) })
   })
 
   // Storage first, then the row: if storage fails the video is still listed and can be deleted again.

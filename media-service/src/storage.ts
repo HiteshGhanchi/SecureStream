@@ -3,12 +3,14 @@
 import {
   DeleteObjectCommand,
   DeleteObjectsCommand,
+  GetObjectCommand,
   HeadObjectCommand,
   ListObjectsV2Command,
   S3Client,
   S3ServiceException,
 } from '@aws-sdk/client-s3'
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post'
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import type { Config } from './config.js'
 
 export interface PresignedUpload {
@@ -29,6 +31,8 @@ export interface Storage {
   headRaw(key: string): Promise<StoredObject | null>
   /** Delete a video's raw object and every rendition object under its HLS prefix. Idempotent. */
   deleteVideoObjects(rawKey: string, hlsPrefix: string): Promise<void>
+  /** A short-lived GET URL for an object in the HLS bucket (images; playlists come in F7). */
+  presignGet(key: string, ttlSeconds: number): Promise<string>
 }
 
 export const rawKeyFor = (companyId: number, videoId: string) => `raw/${companyId}/${videoId}`
@@ -70,6 +74,12 @@ export function createS3Storage(config: Config): Storage {
         Expires: ttlSeconds,
       })
       return { url, fields, expiresAt: new Date(Date.now() + ttlSeconds * 1000) }
+    },
+
+    async presignGet(key, ttlSeconds) {
+      return getSignedUrl(presigner, new GetObjectCommand({ Bucket: config.S3_HLS_BUCKET, Key: key }), {
+        expiresIn: ttlSeconds,
+      })
     },
 
     async headRaw(key) {

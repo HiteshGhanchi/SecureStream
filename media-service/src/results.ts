@@ -4,7 +4,7 @@
 import type { Logger } from 'pino'
 import type { Db } from './db.js'
 import type { ProcessorEvent } from './events.js'
-import type { VideoStatus } from './generated/prisma/client.js'
+import { Prisma, type VideoStatus } from './generated/prisma/client.js'
 import { hlsPrefixFor, rawKeyFor, type Storage } from './storage.js'
 
 export type Outcome = 'applied' | 'duplicate' | 'stale' | 'orphan' | 'rejected'
@@ -16,11 +16,16 @@ export async function applyProcessorEvent(db: Db, storage: Storage, event: Proce
   const videoId = event.data.video_id
   const where = { id: videoId, companyId }
 
-  if (event.type === 'video.ready' && !event.data.hls_playlist_key.startsWith(hlsPrefixFor(companyId, videoId))) {
-    // Renditions must live under the video's own prefix; anything else would let one event point
+  if (event.type === 'video.ready') {
+    // Every key must live under the video's own prefix; anything else would let one event point
     // a video at another company's files.
-    log.error({ event_id: event.id, video_id: videoId, key: event.data.hls_playlist_key }, 'playlist key outside the video prefix')
-    return 'rejected'
+    const prefix = hlsPrefixFor(companyId, videoId)
+    const keys = [event.data.hls_playlist_key, event.data.poster_key, event.data.thumbnail_key]
+    const outside = keys.filter((key): key is string => key !== undefined && !key.startsWith(prefix))
+    if (outside.length > 0) {
+      log.error({ event_id: event.id, video_id: videoId, keys: outside }, 'storage key outside the video prefix')
+      return 'rejected'
+    }
   }
 
   const outcome = await db.$transaction(async (tx): Promise<Outcome> => {
@@ -50,6 +55,9 @@ export async function applyProcessorEvent(db: Db, storage: Storage, event: Proce
           data: {
             status: 'ready',
             hlsPlaylistKey: event.data.hls_playlist_key,
+            posterKey: event.data.poster_key ?? null,
+            thumbnailKey: event.data.thumbnail_key ?? null,
+            renditions: event.data.renditions ?? Prisma.DbNull,
             durationSeconds: Math.round(event.data.duration_seconds),
             failureReason: null,
           },

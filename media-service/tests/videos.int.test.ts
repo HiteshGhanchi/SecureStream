@@ -198,6 +198,45 @@ describe('library', () => {
   })
 })
 
+describe('renditions and images', () => {
+  it('a processing video has no images or renditions yet', async () => {
+    const video = await uploadedVideo()
+    expect(video).toMatchObject({ renditions: [], thumbnail_url: null, poster_url: null })
+  })
+
+  it('a ready video lists its renditions and short-lived image URLs, never storage keys', async () => {
+    const video = await uploadedVideo()
+    const prefix = `hls/1/${video.id}/`
+    await db.video.update({
+      where: { id: video.id },
+      data: {
+        status: 'ready',
+        hlsPlaylistKey: `${prefix}master.m3u8`,
+        posterKey: `${prefix}poster.jpg`,
+        thumbnailKey: `${prefix}thumb.jpg`,
+        renditions: [
+          { name: '720p', width: 1280, height: 720, bandwidth: 3440800 },
+          { name: '360p', width: 640, height: 360, bandwidth: 1130800 },
+        ],
+      },
+    })
+
+    const [one, list] = await Promise.all([
+      request(app).get(`/api/media/videos/${video.id}`).set(await bearer(bob)),
+      request(app).get('/api/media/videos').set(await bearer(bob)),
+    ])
+    for (const body of [one.body.video, list.body.items[0]]) {
+      expect(body.renditions).toEqual([
+        { name: '720p', width: 1280, height: 720 },
+        { name: '360p', width: 640, height: 360 },
+      ])
+      expect(body.thumbnail_url).toBe(`http://localhost:8333/hls/${prefix}thumb.jpg?expires=3600&signature=test`)
+      expect(body.poster_url).toContain(`${prefix}poster.jpg`)
+      expect(JSON.stringify(body)).not.toContain('master.m3u8')
+    }
+  })
+})
+
 describe('edit and delete', () => {
   it('the uploader edits title and description', async () => {
     const video = await uploadedVideo()

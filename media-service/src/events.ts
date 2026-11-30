@@ -51,6 +51,20 @@ export const processorEvent = z.discriminatedUnion('type', [
       duration_seconds: z.number().nonnegative(),
       width: z.number().int().positive().optional(),
       height: z.number().int().positive().optional(),
+      // Added in F6 (optional, so the event stays version 1).
+      poster_key: z.string().min(1).max(512).optional(),
+      thumbnail_key: z.string().min(1).max(512).optional(),
+      renditions: z
+        .array(
+          z.object({
+            name: z.string().max(20),
+            width: z.number().int().positive(),
+            height: z.number().int().positive(),
+            bandwidth: z.number().int().positive(),
+          }),
+        )
+        .max(10)
+        .optional(),
     }),
   }),
   z.object({
