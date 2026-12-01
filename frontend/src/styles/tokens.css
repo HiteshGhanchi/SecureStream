@@ -1,0 +1,91 @@
+/*
+ * Design tokens. Colours follow the person's light/dark preference: raw values for each scheme,
+ * then light-dark() picks one. Browsers without light-dark() use the media-query fallback.
+ */
+:root {
+  color-scheme: light dark;
+
+  --bg-light: oklch(98.5% 0.004 260);
+  --bg-dark: oklch(17% 0.012 260);
+  --surface-light: #ffffff;
+  --surface-dark: oklch(22% 0.014 260);
+  --surface-2-light: oklch(96% 0.006 260);
+  --surface-2-dark: oklch(26% 0.016 260);
+  --text-light: oklch(22% 0.02 260);
+  --text-dark: oklch(94% 0.01 260);
+  --muted-light: oklch(46% 0.02 260);
+  --muted-dark: oklch(74% 0.02 260);
+  --border-light: oklch(88% 0.01 260);
+  --border-dark: oklch(36% 0.02 260);
+  --brand-light: oklch(48% 0.2 268);
+  --brand-dark: oklch(74% 0.14 268);
+  --brand-text-light: #ffffff;
+  --brand-text-dark: oklch(18% 0.04 268);
+  --danger-light: oklch(50% 0.19 25);
+  --danger-dark: oklch(72% 0.16 25);
+  --success-light: oklch(46% 0.13 150);
+  --success-dark: oklch(76% 0.14 150);
+  --warning-light: oklch(52% 0.12 75);
+  --warning-dark: oklch(82% 0.13 80);
+  --info-light: oklch(48% 0.13 245);
+  --info-dark: oklch(76% 0.11 245);
+
+  --bg: var(--bg-light);
+  --surface: var(--surface-light);
+  --surface-2: var(--surface-2-light);
+  --text: var(--text-light);
+  --muted: var(--muted-light);
+  --border: var(--border-light);
+  --brand: var(--brand-light);
+  --brand-text: var(--brand-text-light);
+  --danger: var(--danger-light);
+  --success: var(--success-light);
+  --warning: var(--warning-light);
+  --info: var(--info-light);
+
+  @media (prefers-color-scheme: dark) {
+    --bg: var(--bg-dark);
+    --surface: var(--surface-dark);
+    --surface-2: var(--surface-2-dark);
+    --text: var(--text-dark);
+    --muted: var(--muted-dark);
+    --border: var(--border-dark);
+    --brand: var(--brand-dark);
+    --brand-text: var(--brand-text-dark);
+    --danger: var(--danger-dark);
+    --success: var(--success-dark);
+    --warning: var(--warning-dark);
+    --info: var(--info-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --bg: light-dark(var(--bg-light), var(--bg-dark));
+    --surface: light-dark(var(--surface-light), var(--surface-dark));
+    --surface-2: light-dark(var(--surface-2-light), var(--surface-2-dark));
+    --text: light-dark(var(--text-light), var(--text-dark));
+    --muted: light-dark(var(--muted-light), var(--muted-dark));
+    --border: light-dark(var(--border-light), var(--border-dark));
+    --brand: light-dark(var(--brand-light), var(--brand-dark));
+    --brand-text: light-dark(var(--brand-text-light), var(--brand-text-dark));
+    --danger: light-dark(var(--danger-light), var(--danger-dark));
+    --success: light-dark(var(--success-light), var(--success-dark));
+    --warning: light-dark(var(--warning-light), var(--warning-dark));
+    --info: light-dark(var(--info-light), var(--info-dark));
+  }
+
+  --radius: 10px;
+  --radius-small: 6px;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 16px rgb(0 0 0 / 0.06);
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  --content-width: 72rem;
+
+  accent-color: var(--brand);
+}

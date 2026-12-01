@@ -129,11 +129,14 @@ services:
   object-storage:
     # S3-compatible storage for dev (SeaweedFS; MinIO no longer publishes images).
     # Buckets are private: only the dev identity in infra/seaweedfs/s3.json can read them.
+    # Browsers upload (presigned POST) and fetch segments (presigned GET) from the app's origin
+    # only; without allowedOrigins SeaweedFS would answer CORS for any site.
     image: chrislusf/seaweedfs:4.53
     command: >-
       server -dir=/data -ip=object-storage -ip.bind=0.0.0.0
       -master.volumeSizeLimitMB=1024 -volume.max=0
       -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
+      -s3.allowedOrigins=${FRONTEND_URL:-http://localhost:5173}
     volumes:
       - object_storage_data:/data
       - ./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
@@ -325,6 +328,27 @@ services:
         condition: service_completed_successfully
       object-storage-init:
         condition: service_completed_successfully
+
+  frontend:
+    # The production build served by nginx. For live reload during development, stop this
+    # service (`docker compose stop frontend`) and run `npm run dev` in frontend/ on the same port.
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: http://localhost:8001
+        # Dev-only helpers (simulated DNS record button). Never true in a production build.
+        VITE_DEV_TOOLS: "true"
+    environment:
+      API_ORIGIN: http://localhost:8001
+      STORAGE_ORIGIN: http://localhost:${S3_PORT:-8333}
+    ports:
+      - "${FRONTEND_PORT:-5173}:8080"
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+    depends_on:
+      api-gateway:
+        condition: service_healthy
 
 volumes:
   auth_postgres_data:
