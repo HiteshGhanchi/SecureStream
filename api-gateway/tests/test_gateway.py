@@ -257,6 +257,40 @@ async def test_multiple_set_cookies_and_compressed_body_pass_through(client, ups
     assert "server" not in response.headers
 
 
+async def test_upstream_cookies_are_never_shared_between_clients(client, upstream) -> None:
+    """The shared HTTP client must not keep a cookie jar: a refresh cookie auth sets for one
+    person would otherwise be sent upstream with every later request, from anyone."""
+    upstream.reply = lambda request: httpx.Response(
+        200, headers=[("set-cookie", "refresh_token=victim-session; Path=/auth; HttpOnly")], json={}
+    )
+    await client.post("/auth/refresh", headers={"Cookie": "refresh_token=victim-old"})
+
+    upstream.reply = lambda request: httpx.Response(401, json={"detail": "No refresh token"})
+    # Another browser, with no cookie at all (the test client above keeps its own cookies, as a
+    # browser would, so the second visitor needs a client of its own).
+    transport = httpx.ASGITransport(app=main.app, client=("198.51.100.7", 4321))
+    async with httpx.AsyncClient(transport=transport, base_url="http://gateway.test") as other:
+        response = await other.post("/auth/refresh")
+
+    assert response.status_code == 401
+    assert "cookie" not in upstream.requests[1].headers
+    assert "victim" not in upstream.requests[1].headers.get("cookie", "")
+
+
+def test_shared_client_stores_no_cookies() -> None:
+    client = build_client()
+    response = httpx.Response(
+        200, headers=[("set-cookie", "a=1; Path=/")], request=httpx.Request("GET", "http://auth.test/x")
+    )
+    client.cookies.extract_cookies(response)
+    assert list(client.cookies.jar) == []
+
+
+async def test_client_cookies_are_forwarded_as_sent(client, upstream) -> None:
+    await client.post("/auth/refresh", headers={"Cookie": "refresh_token=mine"})
+    assert upstream.requests[0].headers["cookie"] == "refresh_token=mine"
+
+
 async def test_redirects_are_returned_not_followed(client, upstream) -> None:
     upstream.reply = lambda request: httpx.Response(303, headers={"location": "http://app.test/"})
     response = await client.get("/auth/callback?code=c&state=s")

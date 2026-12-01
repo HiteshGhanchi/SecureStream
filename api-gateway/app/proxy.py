@@ -8,6 +8,7 @@ as Set-Cookie are kept one by one.
 
 import logging
 from collections.abc import AsyncIterator
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 
 import httpx
 from fastapi import Request
@@ -91,9 +92,19 @@ def client_response_headers(headers: httpx.Headers) -> Headers:
     return Headers(raw=raw)
 
 
+def _no_cookie_jar() -> CookieJar:
+    """A cookie jar that never stores anything. httpx clients keep cookies from responses and send
+    them with later requests; on a client shared by every visitor that would hand one person's
+    refresh cookie to everyone. Only the Cookie header each browser sends is forwarded.
+    (A raw CookieJar, not httpx.Cookies: httpx copies a Cookies object into a new jar and drops
+    the policy.)"""
+    return CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))
+
+
 def build_client(transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         transport=transport,
+        cookies=_no_cookie_jar(),
         follow_redirects=False,
         timeout=httpx.Timeout(
             connect=settings.upstream_connect_timeout_seconds,
