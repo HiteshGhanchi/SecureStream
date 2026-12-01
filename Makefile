@@ -12,7 +12,7 @@ MEDIA_DB_PORT ?= 5433
 MEDIA_TEST_DB := postgresql://postgres:postgres@localhost:$(MEDIA_DB_PORT)/mediastream_test
 
 .DEFAULT_GOAL := help
-.PHONY: help setup up down reset logs ps test test-unit test-integration lint fmt hooks
+.PHONY: help setup up down reset logs ps test test-unit test-integration e2e lint fmt hooks
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -23,6 +23,7 @@ setup: ## Create per-service virtualenvs and install Node dependencies
 	done
 	cd media-service && npm ci --ignore-scripts && npm run generate
 	cd video-processor && npm ci --ignore-scripts
+	cd frontend && npm ci --ignore-scripts
 
 up: ## Build and start the stack, wait until every service is healthy
 	$(COMPOSE) up -d --build --wait --wait-timeout 300
@@ -48,6 +49,7 @@ test-unit: ## Unit tests for every service (no containers needed)
 	cd api-gateway && .venv/bin/pytest -q
 	cd media-service && npm test
 	cd video-processor && npm test
+	cd frontend && npm test
 
 test-integration: ## Integration tests against the compose databases
 	$(COMPOSE) exec -T auth-postgres psql -U postgres -tc \
@@ -68,6 +70,10 @@ lint: ## Lint and type check every service
 	done
 	cd media-service && npm run lint && npm run typecheck
 	cd video-processor && npm run typecheck
+	cd frontend && npm run lint && npm run typecheck
+
+e2e: ## Browser tests of the whole product against the running stack (needs `make up`)
+	cd frontend && npx playwright install chromium && npx playwright test
 
 fmt: ## Auto-format Python code
 	@for s in $(PY_SERVICES); do (cd $$s && .venv/bin/ruff check --fix . && .venv/bin/ruff format .); done

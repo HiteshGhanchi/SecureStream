@@ -12,6 +12,7 @@ on:
       - "**/requirements.txt"
       - "**/package-lock.json"
       - "keycloak/**"
+      - "frontend/**"
       - ".github/workflows/compose-smoke.yml"
 
 permissions:
@@ -20,7 +21,7 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
 
@@ -40,6 +41,36 @@ jobs:
             -d '{"email": "testuser@companyb.com"}' | grep -q 'http://localhost:8080/realms/companyb/'
           # Auth generated its dev signing key and the JWKS is reachable through the gateway.
           curl -fsS http://localhost:8001/auth/.well-known/jwks.json | grep -q '"alg":"RS256"'
+          # The app is served, and an unknown path falls back to it (client-side routing).
+          curl -fsS http://localhost:5173/healthz
+          curl -fsS http://localhost:5173/videos/some-id | grep -q '<div id="root">'
+          # Refreshing without a cookie must never yield a session (no cookie shared by the gateway).
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8001/auth/refresh)" = "401"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # The whole product in a browser: SSO sign-in, upload, transcode, watch, share with a
+      # recipient who verifies a code, revoke, and another company seeing nothing.
+      - name: End-to-end tests (Playwright)
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+          npx playwright test
+
+      - name: Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          retention-days: 7
 
       - name: Logs on failure
         if: failure()
