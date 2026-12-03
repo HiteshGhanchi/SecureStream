@@ -1,6 +1,7 @@
 """SecureStream's own tokens: RS256 access tokens and opaque rotating refresh tokens (ADR 0002)."""
 
 import hashlib
+import logging
 import secrets
 import uuid
 from dataclasses import dataclass
@@ -23,6 +24,8 @@ from app.repositories.repository import (
     revoke_user_refresh_tokens,
 )
 from app.services.plans import entitlements
+
+logger = logging.getLogger("auth.tokens")
 
 # RFC 9068 media type: lets verifiers tell an access token from any other JWT we might sign.
 ACCESS_TOKEN_TYPE = "at+jwt"  # noqa: S105 (a media type, not a secret)
@@ -115,12 +118,22 @@ async def issue_refresh_token(
     return IssuedRefreshToken(value=value, expires_at=expires_at)
 
 
-async def _entitlements_of(db: AsyncSession, user: User) -> tuple[str, dict[str, Any] | None]:
-    """The company's effective plan and the limits that go into the token."""
+async def _entitlements_of(db: AsyncSession, user: User) -> tuple[str, dict[str, Any]]:
+    """The company's effective plan and the limits that go into the token.
+
+    Every access token carries `ent`: media-service refuses one without it (F12), so a missing plan
+    row must not produce a token without limits. It falls back to the free plan's limits.
+    """
     company = await get_company_by_id(db, user.company_id)
     plan_id = company.plan if company else "free"
     plan = await get_plan(db, plan_id)
-    return plan_id, entitlements(plan) if plan else None
+    if plan is None:
+        logger.error("plan row missing; issuing free plan limits", extra={"fields": {"plan": plan_id}})
+        plan_id = "free"
+        plan = await get_plan(db, plan_id)
+        if plan is None:
+            raise RuntimeError("the free plan row is missing; run the migrations")
+    return plan_id, entitlements(plan)
 
 
 async def start_session(db: AsyncSession, user: User) -> Session:

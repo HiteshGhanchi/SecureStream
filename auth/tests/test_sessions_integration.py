@@ -165,6 +165,24 @@ async def test_sessions_carry_the_plan_limits_and_follow_plan_changes(db):
     assert claims["ent"]["leak_tracing"] is True
 
 
+async def test_a_missing_plan_row_still_issues_free_limits(db, monkeypatch):
+    """Media refuses a token without `ent`, so auth never issues one (F12)."""
+    user = await make_user(db, domain="noplan.com")
+    company = await db.get(Company, user.company_id)
+    company.plan = "business"
+    await db.flush()
+    real_get_plan = token_service.get_plan
+
+    async def get_plan(session, plan_id):
+        return None if plan_id == "business" else await real_get_plan(session, plan_id)
+
+    monkeypatch.setattr(token_service, "get_plan", get_plan)
+    session = await token_service.start_session(db, user)
+    claims = jwt.decode(session.access.token, options={"verify_signature": False})
+    assert claims["plan"] == "free"
+    assert claims["ent"]["transcode_minutes"] == 60
+
+
 async def test_new_users_are_active_by_default(db):
     user = await make_user(db, email="default@sessions.com")
     await db.refresh(user)
