@@ -10,6 +10,8 @@ x-healthcheck-defaults: &healthcheck-defaults
 
 # Our own services (F12): a read-only root filesystem, no Linux capabilities, no privilege gain
 # through setuid binaries, and a process cap. Only /tmp (and named volumes) can be written.
+# Infrastructure images keep their own users and entrypoints (which chown their data), so they
+# only get no-new-privileges.
 x-hardened: &hardened
   read_only: true
   security_opt: ["no-new-privileges:true"]
@@ -19,6 +21,7 @@ x-hardened: &hardened
 
 services:
   auth-postgres:
+    security_opt: ["no-new-privileges:true"]
     image: postgres:18.7
     environment:
       POSTGRES_USER: ${AUTH_DB_USER:-postgres}
@@ -33,6 +36,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d securestream_auth"]
 
   media-postgres:
+    security_opt: ["no-new-privileges:true"]
     image: postgres:18.7
     environment:
       POSTGRES_USER: ${MEDIA_DB_USER:-postgres}
@@ -47,6 +51,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d mediastream_db"]
 
   keycloak:
+    security_opt: ["no-new-privileges:true"]
     # Dev only: plays the identity provider of the sample tenant companies.
     image: quay.io/keycloak/keycloak:26.8.1
     command: start-dev --import-realm
@@ -73,6 +78,7 @@ services:
           grep -q '"UP"' <&3
 
   mailpit:
+    security_opt: ["no-new-privileges:true"]
     # Dev only: catches every email (share invitations, one-time codes). Inbox at localhost:8025.
     image: axllent/mailpit:v1.34.0
     ports:
@@ -84,6 +90,7 @@ services:
       test: ["CMD", "/mailpit", "readyz"]
 
   redis:
+    security_opt: ["no-new-privileges:true"]
     image: redis:7.4.12-alpine
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
@@ -92,6 +99,7 @@ services:
       test: ["CMD", "redis-cli", "ping"]
 
   kafka:
+    security_opt: ["no-new-privileges:true"]
     # Single-node KRaft broker. Containers use kafka:9094, the host uses localhost:9092.
     image: apache/kafka:4.3.2
     environment:
@@ -119,6 +127,7 @@ services:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9094 > /dev/null 2>&1"]
 
   kafka-init:
+    security_opt: ["no-new-privileges:true"]
     # Creates the topics from ADR 0004 once, then exits.
     image: apache/kafka:4.3.2
     restart: "no"
@@ -136,6 +145,7 @@ services:
         condition: service_healthy
 
   object-storage:
+    security_opt: ["no-new-privileges:true"]
     # S3-compatible storage for dev (SeaweedFS; MinIO no longer publishes images).
     # Buckets are private: only the dev identity in infra/seaweedfs/s3.json can read them.
     # Browsers upload (presigned POST) and fetch segments (presigned GET) from the app's origin
@@ -157,6 +167,7 @@ services:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz"]
 
   object-storage-init:
+    security_opt: ["no-new-privileges:true"]
     # Creates the buckets once, then exits.
     image: chrislusf/seaweedfs:4.53
     restart: "no"
@@ -425,6 +436,7 @@ services:
   # --- Observability (F11, docs/OBSERVABILITY.md). Opt-in: `make obs-up`, or
   # `docker compose --profile observability up -d`. Host ports bind to 127.0.0.1 only.
   prometheus:
+    security_opt: ["no-new-privileges:true"]
     image: prom/prometheus:v3.16.0
     profiles: [observability]
     command:
@@ -443,6 +455,7 @@ services:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
 
   grafana:
+    security_opt: ["no-new-privileges:true"]
     image: grafana/grafana:13.3.1
     profiles: [observability]
     environment:
