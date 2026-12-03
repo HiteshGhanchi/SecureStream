@@ -32,12 +32,13 @@ const schema = z.object({
   S3_RAW_BUCKET: z.string().min(1),
   S3_HLS_BUCKET: z.string().min(1),
 
-  // Uploads. Per-plan limits replace the single maximum in F10.
+  // Uploads. The global ceiling: each plan's own maximum (the token's `ent`) applies below it.
+  // 5 GB is the most a single presigned POST takes (verified against SeaweedFS in F4).
   MAX_UPLOAD_BYTES: z.coerce
     .number()
     .int()
     .positive()
-    .default(2 * 1024 ** 3),
+    .default(5 * 1024 ** 3),
   ALLOWED_CONTENT_TYPES: csv.default(['video/mp4', 'video/quicktime', 'video/webm', 'video/x-matroska']),
   UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(3600),
   // Lifetime of the presigned poster and thumbnail URLs in API responses.

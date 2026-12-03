@@ -9,6 +9,7 @@ import type { Db } from '../db.js'
 import { HttpError, notFound } from '../errors.js'
 import type { Prisma, Video } from '../generated/prisma/client.js'
 import { hlsPrefixFor, rawKeyFor, type Storage } from '../storage.js'
+import { lockCompanyQuota, maxUploadBytes, planLimitError, storageUsed } from '../usage.js'
 
 const STATUSES = ['pending_upload', 'uploaded', 'processing', 'ready', 'failed'] as const
 
@@ -107,28 +108,45 @@ export function videoRoutes(db: Db, storage: Storage, config: Config): Router {
         allowed: config.ALLOWED_CONTENT_TYPES,
       })
     }
-    if (body.sizeBytes > config.MAX_UPLOAD_BYTES) {
+    const sizeLimit = maxUploadBytes(identity.entitlements, config)
+    if (body.sizeBytes > sizeLimit.max) {
       throw new HttpError(413, 'too_large', 'The file is larger than the upload limit', {
-        max_bytes: config.MAX_UPLOAD_BYTES,
+        max_bytes: sizeLimit.max,
+        reason: sizeLimit.reason,
+        plan: identity.plan,
       })
     }
 
     const id = uuidv7()
     const rawKey = rawKeyFor(identity.companyId, id)
     const upload = await storage.presignUpload(rawKey, body.contentType, body.sizeBytes, config.UPLOAD_URL_TTL_SECONDS)
-    const video = await db.video.create({
-      data: {
-        id,
-        companyId: identity.companyId,
-        uploaderId: identity.userId,
-        uploaderDisplay: identity.email.slice(0, 320),
-        title: body.title ?? defaultTitle(body.filename),
-        description: body.description ?? '',
-        originalFilename: body.filename,
-        contentType: body.contentType,
-        sizeBytes: BigInt(body.sizeBytes),
-        rawKey,
-      },
+    // Check the plan and create the row under the company's quota lock: concurrent uploads are
+    // counted one after another, and the new pending row reserves its declared size.
+    const video = await db.$transaction(async (tx) => {
+      const ent = identity.entitlements
+      if (ent) {
+        await lockCompanyQuota(tx, identity.companyId)
+        if (ent.storage_bytes !== null) {
+          const used = await storageUsed(tx, identity.companyId, config)
+          if (used + BigInt(body.sizeBytes) > BigInt(ent.storage_bytes)) {
+            throw planLimitError('storage', identity, Number(used), ent.storage_bytes, { requested: body.sizeBytes })
+          }
+        }
+      }
+      return tx.video.create({
+        data: {
+          id,
+          companyId: identity.companyId,
+          uploaderId: identity.userId,
+          uploaderDisplay: identity.email.slice(0, 320),
+          title: body.title ?? defaultTitle(body.filename),
+          description: body.description ?? '',
+          originalFilename: body.filename,
+          contentType: body.contentType,
+          sizeBytes: BigInt(body.sizeBytes),
+          rawKey,
+        },
+      })
     })
 
     req.log.info({ video_id: id, size_bytes: body.sizeBytes }, 'upload started')

@@ -28,6 +28,28 @@ export interface TokenOptions {
   expiresIn?: string | number
   key?: CryptoKey
   extra?: JWTPayload
+  /** The plan's limits (`ent` claim); omitted means a token from before F10. */
+  ent?: Partial<EntitlementsClaim> | null
+}
+
+export interface EntitlementsClaim {
+  v: 1
+  storage_bytes: number | null
+  transcode_minutes: number | null
+  active_links: number | null
+  max_upload_bytes: number
+  leak_tracing: boolean
+}
+
+const GIB = 1024 ** 3
+/** The seeded Free plan (auth migration d8f3a1c6b2e4). */
+export const FREE_ENT: EntitlementsClaim = {
+  v: 1,
+  storage_bytes: 5 * GIB,
+  transcode_minutes: 60,
+  active_links: 10,
+  max_upload_bytes: 1 * GIB,
+  leak_tracing: false,
 }
 
 export async function makeToken(options: TokenOptions = {}): Promise<string> {
@@ -36,6 +58,7 @@ export async function makeToken(options: TokenOptions = {}): Promise<string> {
     email: options.email ?? 'alice@companya.com',
     role: options.role ?? 'creator',
     plan: options.plan ?? 'free',
+    ...(options.ent ? { ent: { ...FREE_ENT, ...options.ent } } : {}),
     ...options.extra,
   })
     .setProtectedHeader({ alg: 'RS256', kid: 'test-key', typ: options.typ ?? 'at+jwt' })

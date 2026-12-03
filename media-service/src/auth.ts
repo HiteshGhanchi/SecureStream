@@ -2,7 +2,20 @@
 // access token is verified against auth's JWKS. Identity headers are never trusted.
 import type { RequestHandler } from 'express'
 import { createRemoteJWKSet, errors, jwtVerify, type JWTVerifyGetKey } from 'jose'
+import { z } from 'zod'
 import { HttpError } from './errors.js'
+
+/** The plan's limits from the access token's `ent` claim (ADR 0010). null means unlimited. */
+const entitlementsClaim = z.object({
+  v: z.literal(1),
+  storage_bytes: z.number().int().nonnegative().nullable(),
+  transcode_minutes: z.number().int().nonnegative().nullable(),
+  active_links: z.number().int().nonnegative().nullable(),
+  max_upload_bytes: z.number().int().positive(),
+  leak_tracing: z.boolean(),
+})
+
+export type Entitlements = z.infer<typeof entitlementsClaim>
 
 export interface Identity {
   userId: number
@@ -10,6 +23,8 @@ export interface Identity {
   email: string
   role: string
   plan: string
+  /** null when the token carries no (or no usable) `ent` claim: only global limits apply. */
+  entitlements: Entitlements | null
 }
 
 export type Verifier = (token: string) => Promise<Identity>
@@ -49,8 +64,20 @@ export function createVerifier(keys: JWTVerifyGetKey, issuer: string, audience: 
       email,
       role: typeof payload['role'] === 'string' ? payload['role'] : 'viewer',
       plan: typeof payload['plan'] === 'string' ? payload['plan'] : 'free',
+      entitlements: parseEntitlements(payload['ent']),
     }
   }
+}
+
+/**
+ * Tokens issued before F10 have no `ent` (they expire within 10 minutes of the deploy); a
+ * malformed one is ignored the same way. Either way only the global limits apply. Remove this
+ * fallback once every running token carries the claim (F12).
+ */
+function parseEntitlements(raw: unknown): Entitlements | null {
+  if (raw === undefined) return null
+  const parsed = entitlementsClaim.safeParse(raw)
+  return parsed.success ? parsed.data : null
 }
 
 export function requireAuth(verify: Verifier): RequestHandler {
