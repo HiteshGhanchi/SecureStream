@@ -74,3 +74,26 @@ async def test_refusals_are_readable_by_the_app(client, upstream) -> None:
     assert response.status_code == 413
     assert response.headers["access-control-allow-origin"] == "https://app.test"
     assert response.headers["x-content-type-options"] == "nosniff"
+
+
+async def test_content_length_with_transfer_encoding_is_400(client, upstream) -> None:
+    response = await client.post(
+        "/auth/billing/webhooks/paddle",
+        content=b"x" * 10,
+        headers={"Content-Length": "10", "Transfer-Encoding": "chunked"},
+    )
+    assert response.status_code == 400
+    assert upstream.requests == []
+
+
+async def test_a_body_longer_than_its_content_length_is_400_not_500(client, upstream, monkeypatch) -> None:
+    import h11
+
+    from app import main
+
+    async def overflowing(*args, **kwargs):
+        raise h11.LocalProtocolError("Too much data for declared Content-Length")
+
+    monkeypatch.setattr(main.app.state.http_client, "send", overflowing)
+    response = await client.post("/api/media/videos", content=b"{}", headers=bearer())
+    assert response.status_code == 400

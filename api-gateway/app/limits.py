@@ -63,6 +63,9 @@ class RequestLimitsMiddleware:
             elif name == b"content-encoding" and value.strip().lower() not in (b"", b"identity"):
                 return 415, "Compressed request bodies are not accepted"
 
+        if content_length is not None and chunked:
+            # RFC 9112 6.3: Transfer-Encoding would win and the body would go unmeasured.
+            return 400, "Content-Length and Transfer-Encoding are both present"
         if content_length is None:
             return (411, "Content-Length required") if chunked else None
         try:

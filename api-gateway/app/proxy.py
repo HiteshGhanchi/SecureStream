@@ -10,6 +10,7 @@ import logging
 from collections.abc import AsyncIterator
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 
+import h11
 import httpx
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -183,6 +184,11 @@ async def forward_request(
         UPSTREAM_ERRORS.labels(_upstream_name(upstream_base), "timeout").inc()
         logger.warning("Upstream timed out", extra={"fields": {"upstream": upstream_base}})
         return error_response(504, "Upstream service timed out", request_id)
+    except (h11.LocalProtocolError, httpx.LocalProtocolError):
+        # The client's body did not match its own framing (more bytes than its Content-Length):
+        # the client's fault, not the upstream's. httpcore raises h11's error unwrapped.
+        logger.info("Request body does not match its framing", extra={"fields": {"upstream": upstream_base}})
+        return error_response(400, "Request body does not match its Content-Length", request_id)
     except httpx.TransportError as e:
         UPSTREAM_ERRORS.labels(_upstream_name(upstream_base), "unavailable").inc()
         logger.warning(

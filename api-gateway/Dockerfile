@@ -22,6 +22,8 @@ USER 10001:10001
 EXPOSE 8001
 
 # The gateway writes its own JSON access log and resolves client IPs itself (TRUSTED_PROXIES).
+# h11 explicitly: the request limits (app/limits.py) rely on its parsing. Its buffer is above the
+# 16 KiB header limit, so oversized headers get the gateway's 431.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", \
      "--no-access-log", "--no-server-header", "--no-proxy-headers", \
-     "--h11-max-incomplete-event-size", "16384"]
+     "--http", "h11", "--h11-max-incomplete-event-size", "32768"]
