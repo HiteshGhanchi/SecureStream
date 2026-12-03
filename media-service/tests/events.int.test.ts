@@ -25,7 +25,7 @@ class RecordingPublisher implements Publisher {
 }
 
 beforeEach(async () => {
-  await db.$executeRawUnsafe('TRUNCATE videos, outbox, processed_events, share_links, share_codes, playback_sessions')
+  await db.$executeRawUnsafe('TRUNCATE videos, outbox, processed_events, share_links, share_codes, playback_sessions, usage_months')
 })
 
 afterAll(async () => {
@@ -251,5 +251,46 @@ describe('processor results', () => {
     expect(processorEvent.safeParse({ ...valid, type: 'video.uploaded' }).success).toBe(false)
     expect(processorEvent.safeParse({ ...valid, company_id: '1' }).success).toBe(false)
     expect(processorEvent.safeParse({ ...valid, data: { video_id: 'nope', hls_playlist_key: 'k', duration_seconds: 1 } }).success).toBe(false)
+  })
+})
+
+describe('transcode minutes', () => {
+  const apply = (e: ProcessorEvent) => applyProcessorEvent(db, new FakeStorage(), e, log)
+  const secondsFor = async (companyId: number) =>
+    (await db.usageMonth.findMany({ where: { companyId } })).reduce((sum, row) => sum + Number(row.transcodeSeconds), 0)
+
+  it('adds a ready video’s duration once, even if the event is delivered again', async () => {
+    const video = await addVideo()
+    const ready = event('video.ready', video.id, { duration_seconds: 90.4 })
+    expect(await apply(ready)).toBe('applied')
+    expect(await apply(ready)).toBe('duplicate')
+    expect(await secondsFor(1)).toBe(90)
+  })
+
+  it('does not count failed videos, or a late ready for a failed one', async () => {
+    const video = await addVideo()
+    await apply(event('video.failed', video.id))
+    expect(await apply(event('video.ready', video.id))).toBe('stale')
+    expect(await secondsFor(1)).toBe(0)
+  })
+
+  it('keeps counting after the video is deleted (minutes are not given back)', async () => {
+    const video = await addVideo()
+    await apply(event('video.ready', video.id, { duration_seconds: 60 }))
+    await db.video.delete({ where: { id: video.id } })
+    expect(await secondsFor(1)).toBe(60)
+  })
+
+  it('counts per company and per UTC calendar month', async () => {
+    const a = await addVideo()
+    const b = await addVideo('uploaded', 2)
+    const lastMonth = { ...event('video.ready', a.id, { duration_seconds: 30 }), occurred_at: '2026-10-31T23:59:59Z' }
+    await apply(lastMonth)
+    await apply(event('video.ready', b.id, { duration_seconds: 45 }, 2))
+    const rows = await db.usageMonth.findMany({ orderBy: { companyId: 'asc' } })
+    expect(rows.map((r) => [r.companyId, r.month.toISOString().slice(0, 10), Number(r.transcodeSeconds)])).toEqual([
+      [1, '2026-10-01', 30],
+      [2, new Date().toISOString().slice(0, 7) + '-01', 45],
+    ])
   })
 })

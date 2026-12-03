@@ -34,6 +34,15 @@ export async function storageUsed(tx: Tx, companyId: number, config: Config, now
   return result._sum.sizeBytes ?? 0n
 }
 
+/** Processing seconds used in the current UTC calendar month. */
+export async function transcodeSecondsThisMonth(tx: Tx, companyId: number, now = new Date()): Promise<number> {
+  const rows = await tx.$queryRaw<{ seconds: bigint }[]>`
+    SELECT transcode_seconds AS seconds FROM usage_months
+    WHERE company_id = ${companyId}
+      AND month = date_trunc('month', ${now}::timestamptz AT TIME ZONE 'UTC')::date`
+  return Number(rows[0]?.seconds ?? 0n)
+}
+
 export type LimitName = 'storage' | 'transcode_minutes' | 'active_links'
 
 /** 403 with what was hit, how much is used and the maximum, so the app can explain it. */

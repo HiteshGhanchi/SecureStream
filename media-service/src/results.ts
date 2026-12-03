@@ -62,6 +62,16 @@ export async function applyProcessorEvent(db: Db, storage: Storage, event: Proce
             failureReason: null,
           },
         }))
+        if (count === 1) {
+          // Processing minutes for the plan's monthly limit (ADR 0010). Once per video: this runs
+          // in the same transaction as the processed_events insert. Failed videos are not counted.
+          const seconds = Math.max(0, Math.round(event.data.duration_seconds))
+          await tx.$executeRaw`
+            INSERT INTO usage_months (company_id, month, transcode_seconds)
+            VALUES (${companyId}, date_trunc('month', ${event.occurred_at}::timestamptz AT TIME ZONE 'UTC')::date, ${seconds})
+            ON CONFLICT (company_id, month)
+            DO UPDATE SET transcode_seconds = usage_months.transcode_seconds + EXCLUDED.transcode_seconds`
+        }
         break
       case 'video.failed':
         ;({ count } = await tx.video.updateMany({

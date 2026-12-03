@@ -14,7 +14,7 @@ const alice = { sub: '10', cid: 1, email: 'alice@companya.com', role: 'creator' 
 const mallory = { sub: '20', cid: 2, email: 'mallory@companyb.com', role: 'creator' }
 
 beforeEach(async () => {
-  await db.$executeRawUnsafe('TRUNCATE videos, outbox, processed_events, share_links, share_codes, playback_sessions')
+  await db.$executeRawUnsafe('TRUNCATE videos, outbox, processed_events, share_links, share_codes, playback_sessions, usage_months')
   storage = new FakeStorage()
   app = buildApp(db, storage)
 })
@@ -82,5 +82,27 @@ describe('storage', () => {
 
   it('is unlimited when the plan says null', async () => {
     expect((await startUpload({ ...alice, ent: { storage_bytes: null } }, 90 * 1024 * 1024)).status).toBe(201)
+  })
+})
+
+describe('transcode minutes', () => {
+  const thisMonth = () => new Date(`${new Date().toISOString().slice(0, 7)}-01T00:00:00Z`)
+
+  it('stops new uploads once the month’s minutes are used up', async () => {
+    const plan = { ...alice, ent: { transcode_minutes: 2 } }
+    await db.usageMonth.create({ data: { companyId: 1, month: thisMonth(), transcodeSeconds: 119n } })
+    expect((await startUpload(plan, 100)).status).toBe(201) // 1:59 of 2:00 used: still allowed (soft cap)
+
+    await db.usageMonth.update({ where: { companyId_month: { companyId: 1, month: thisMonth() } }, data: { transcodeSeconds: 120n } })
+    const res = await startUpload(plan, 100)
+    expect(res.status).toBe(403)
+    expect(res.body).toMatchObject({ code: 'plan_limit_reached', details: { limit: 'transcode_minutes', used: 2, max: 2 } })
+  })
+
+  it('ignores last month and other companies', async () => {
+    const lastMonth = new Date(Date.UTC(2026, 9, 1))
+    await db.usageMonth.create({ data: { companyId: 1, month: lastMonth, transcodeSeconds: 99_999n } })
+    await db.usageMonth.create({ data: { companyId: 2, month: thisMonth(), transcodeSeconds: 99_999n } })
+    expect((await startUpload({ ...alice, ent: { transcode_minutes: 1 } }, 100)).status).toBe(201)
   })
 })

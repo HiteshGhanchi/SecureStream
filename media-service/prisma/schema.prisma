@@ -85,6 +85,17 @@ model ProcessedEvent {
   @@map("processed_events")
 }
 
+// Processing minutes per company and UTC calendar month (F10, ADR 0010). A counter, not a sum over
+// videos: deleting a video does not give its minutes back. Incremented once per video.ready.
+model UsageMonth {
+  companyId        Int      @map("company_id")
+  month            DateTime @db.Date
+  transcodeSeconds BigInt   @default(0) @map("transcode_seconds")
+
+  @@id([companyId, month])
+  @@map("usage_months")
+}
+
 // One link per external recipient (ADR 0001). The slug is the short link; the recipient proves
 // they own recipient_email with a one-time code before they can watch.
 model ShareLink {

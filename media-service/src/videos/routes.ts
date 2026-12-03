@@ -9,7 +9,7 @@ import type { Db } from '../db.js'
 import { HttpError, notFound } from '../errors.js'
 import type { Prisma, Video } from '../generated/prisma/client.js'
 import { hlsPrefixFor, rawKeyFor, type Storage } from '../storage.js'
-import { lockCompanyQuota, maxUploadBytes, planLimitError, storageUsed } from '../usage.js'
+import { lockCompanyQuota, maxUploadBytes, planLimitError, storageUsed, transcodeSecondsThisMonth } from '../usage.js'
 
 const STATUSES = ['pending_upload', 'uploaded', 'processing', 'ready', 'failed'] as const
 
@@ -130,6 +130,14 @@ export function videoRoutes(db: Db, storage: Storage, config: Config): Router {
           const used = await storageUsed(tx, identity.companyId, config)
           if (used + BigInt(body.sizeBytes) > BigInt(ent.storage_bytes)) {
             throw planLimitError('storage', identity, Number(used), ent.storage_bytes, { requested: body.sizeBytes })
+          }
+        }
+        // A soft cap: the length of a video is only known once it is processed, so new uploads stop
+        // once the month's minutes are used up, and uploads already started still finish.
+        if (ent.transcode_minutes !== null) {
+          const seconds = await transcodeSecondsThisMonth(tx, identity.companyId)
+          if (seconds >= ent.transcode_minutes * 60) {
+            throw planLimitError('transcode_minutes', identity, Math.ceil(seconds / 60), ent.transcode_minutes)
           }
         }
       }
