@@ -4,6 +4,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db_models import Company, Plan, RefreshToken, Role, User
+from app.services.seats import ensure_seat_available
 
 
 async def get_company_by_domain(db: AsyncSession, domain: str) -> Company | None:
@@ -60,6 +61,8 @@ async def get_or_create_oidc_user(
         await db.flush()
         return user
 
+    # A new member takes a seat (raises SeatLimitError when the plan is full).
+    await ensure_seat_available(db, company_id)
     company = await get_company_by_id(db, company_id)
     role = company.default_role if company else Role.viewer
     user = User(company_id=company_id, email=email, oidc_issuer=issuer, oidc_subject=subject, role=role)

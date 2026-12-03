@@ -24,6 +24,7 @@ from app.services.auth_service import (
 from app.services.mailer import get_mailer
 from app.services.oidc_provider import IdPTimeoutError, IdPUnavailableError
 from app.services.onboarding_service import request_login
+from app.services.seats import SeatLimitError
 from app.services.token_service import (
     IssuedRefreshToken,
     RefreshTokenError,
@@ -184,6 +185,8 @@ async def callback(
         return login_error_redirect("account_disabled")
     except SsoNotConfiguredError:
         return login_error_redirect("sso_not_configured")
+    except SeatLimitError:
+        return login_error_redirect("seat_limit")
     except IdTokenError as e:
         logger.warning("Login rejected for company %s: %s", company_id, e)
         return login_error_redirect("login_rejected")

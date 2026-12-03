@@ -24,6 +24,7 @@ from app.models.db_models import Company, MagicLinkToken, Role, User
 from app.repositories.repository import get_company_by_domain
 from app.services.dns_verification import new_verification_token
 from app.services.mailer import Mail, Mailer
+from app.services.seats import SeatLimitError, ensure_seat_available
 
 SIGNUP = "signup"
 LOGIN = "login"
@@ -196,6 +197,10 @@ async def consume_magic_link(db: AsyncSession, token: str) -> User:
     if member.company.sso_enabled:
         raise MagicLinkError("sso_required", "Your company signs in with single sign-on")
     if member.user is None:
+        try:
+            await ensure_seat_available(db, member.company.id)
+        except SeatLimitError as e:
+            raise MagicLinkError("seat_limit", "Your company has no seat left; ask an administrator") from e
         member_user = User(company_id=member.company.id, email=row.email, role=member.company.default_role)
         db.add(member_user)
         await db.flush()

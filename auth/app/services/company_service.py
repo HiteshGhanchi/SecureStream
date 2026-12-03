@@ -20,6 +20,7 @@ from app.services.dns_verification import (
 )
 from app.services.mailer import Mail, Mailer
 from app.services.onboarding_service import app_url, domain_of
+from app.services.seats import SeatLimitError, ensure_seat_available
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +147,7 @@ async def invite_user(
     existing = await db.scalar(select(User.id).where(User.company_id == company.id, User.email == email))
     if existing is not None:
         raise CompanyError(409, "already_member", "This person already has an account")
+    await _require_seat(db, company.id)
     user = User(company_id=company.id, email=email, role=role, invited_by=actor.id)
     db.add(user)
     await db.flush()
@@ -172,6 +174,18 @@ async def invite_user(
     except Exception:  # the account exists either way; the inviter can tell them
         logger.exception("Invitation email to %s failed", email)
     return user
+
+
+async def _require_seat(db: AsyncSession, company_id: int) -> None:
+    try:
+        await ensure_seat_available(db, company_id)
+    except SeatLimitError as e:
+        raise CompanyError(
+            409,
+            "seat_limit_reached",
+            f"Your plan allows {e.limit} people and all seats are taken. "
+            "Deactivate someone or choose a bigger plan.",
+        ) from e
 
 
 async def _active_owners(db: AsyncSession, company_id: int) -> int:
@@ -204,6 +218,9 @@ async def update_user(
     )
     if loses_owner and await _active_owners(db, company.id) <= 1:
         raise CompanyError(409, "last_owner", "A company must keep at least one active owner")
+
+    if is_active is True and not target.is_active:
+        await _require_seat(db, company.id)
 
     if role is not None:
         target.role = role
