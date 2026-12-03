@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from prometheus_client import REGISTRY
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
@@ -73,10 +74,13 @@ def bearer(user: User, plan: str = "free") -> dict[str, str]:
 
 async def test_invitation_is_refused_when_every_seat_is_taken(client, db, mailer):
     _, owner = await company_with(db, "full-seats.com", members=3)
+    labels = {"limit": "seats"}
+    refused = REGISTRY.get_sample_value("securestream_plan_limit_refusals_total", labels) or 0.0
     response = await client.post(
         "/auth/company/users", json={"email": "new@full-seats.com", "role": "viewer"}, headers=bearer(owner)
     )
     assert response.status_code == 409
+    assert REGISTRY.get_sample_value("securestream_plan_limit_refusals_total", labels) == refused + 1
     assert response.json()["detail"]["code"] == "seat_limit_reached"
     assert mailer.sent == []
 

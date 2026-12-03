@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlparse
 import jwt
 import pytest
 from httpx import ASGITransport, AsyncClient
+from prometheus_client import REGISTRY
 from sqlalchemy import select
 
 from app.core.config import settings
@@ -330,12 +331,14 @@ async def test_callback_success_redirects_to_app_with_refresh_cookie(client, db)
     user = await make_user(db)
     state, cookie = login_cookie(user.company_id)
 
+    before = logins_counted("success")
     with patch.object(auth_router, "handle_login_callback", new=AsyncMock(return_value=(user, None))):
         response = await client.get(
             "/auth/callback", params={"code": "c", "state": state}, headers=cookie_header(oauth_state=cookie)
         )
 
     assert response.status_code == 303
+    assert logins_counted("success") == before + 1
     assert response.headers["location"] == settings.login_success_redirect_url
     assert "access_token" not in response.headers["location"]
     cookies = set_cookies(response)
@@ -360,9 +363,16 @@ async def test_callback_without_login_cookie_redirects_with_error(client):
     assert error_code(response) == "state_mismatch"
 
 
+def logins_counted(outcome: str) -> float:
+    labels = {"method": "sso", "outcome": outcome}
+    return REGISTRY.get_sample_value("securestream_logins_total", labels) or 0.0
+
+
 async def test_callback_idp_error_redirects_with_error(client):
+    before = logins_counted("idp_error")
     response = await client.get("/auth/callback", params={"error": "access_denied", "state": "s:1"})
     assert error_code(response) == "idp_error"
+    assert logins_counted("idp_error") == before + 1
 
 
 @pytest.mark.parametrize(

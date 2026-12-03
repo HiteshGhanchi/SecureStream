@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.metrics import PLAN_LIMIT_REFUSALS
 from app.models.db_models import Company, Plan, User
 
 
@@ -55,4 +56,5 @@ async def ensure_seat_available(db: AsyncSession, company_id: int) -> None:
         return
     used = await _active_members(db, company_id)
     if used >= plan.seats:
+        PLAN_LIMIT_REFUSALS.labels("seats").inc()
         raise SeatLimitError(used, plan.seats, plan.id)

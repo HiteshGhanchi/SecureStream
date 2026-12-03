@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import metrics
 from app.core.csrf import require_trusted_origin
 from app.core.db import get_db
 from app.routers.auth_router import token_response
@@ -32,6 +33,7 @@ async def consume(body: MagicLinkConsumeRequest, db: AsyncSession = Depends(get_
     try:
         user = await consume_magic_link(db, body.token)
     except MagicLinkError as e:
+        metrics.count_login("magic_link", e.code)
         if e.code == "seat_limit":
             # Not the link's fault: keep it usable once an admin frees a seat.
             await db.rollback()
@@ -40,4 +42,5 @@ async def consume(body: MagicLinkConsumeRequest, db: AsyncSession = Depends(get_
         raise HTTPException(status_code=400, detail={"code": e.code, "message": str(e)}) from e
     session = await start_session(db, user)
     await db.commit()
+    metrics.count_login("magic_link", "success")
     return token_response(session)

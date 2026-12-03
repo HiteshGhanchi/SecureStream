@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 import jwt
 import pytest
 from httpx import ASGITransport, AsyncClient
+from prometheus_client import REGISTRY
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
@@ -126,11 +127,18 @@ async def test_a_new_subscription_moves_the_company_to_the_paid_plan(client, db)
     assert claims["ent"]["transcode_minutes"] == 1000
 
 
+def webhooks_counted(outcome: str) -> float:
+    return REGISTRY.get_sample_value("securestream_billing_webhooks_total", {"outcome": outcome}) or 0.0
+
+
 async def test_a_redelivered_event_is_applied_once(client, db):
     company, _, checkout = await company_with_checkout(db, "dup-billing.com")
     event = sub_event(company, checkout)
+    applied, duplicate = webhooks_counted("applied"), webhooks_counted("duplicate")
     assert await post(client, event) == "applied"
     assert await post(client, event) == "duplicate"
+    assert webhooks_counted("applied") == applied + 1
+    assert webhooks_counted("duplicate") == duplicate + 1
     count = await db.scalar(
         select(func.count())
         .select_from(BillingWebhookEvent)
@@ -233,8 +241,10 @@ async def test_a_bad_signature_is_refused_and_nothing_is_stored(client, db):
     event = sub_event(company, checkout)
     body, headers = signed(event)
     tampered = body.replace(b'"active"', b'"canceled"', 1)
+    invalid = webhooks_counted("invalid_signature")
     response = await client.post(URL, content=tampered, headers=headers)
     assert response.status_code == 400
+    assert webhooks_counted("invalid_signature") == invalid + 1
     response = await client.post(URL, content=body)  # no signature at all
     assert response.status_code == 400
     count = await db.scalar(

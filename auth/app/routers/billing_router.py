@@ -14,6 +14,7 @@ from app.billing.fake import FakeProvider
 from app.billing.provider import BillingProviderError
 from app.billing.registry import get_provider, price_id_for
 from app.billing.signature import InvalidSignatureError, verify_paddle_signature
+from app.core import metrics
 from app.core.config import settings
 from app.core.db import get_db
 from app.core.deps import CurrentUser, require_admin
@@ -45,12 +46,14 @@ async def paddle_webhook(request: Request, db: AsyncSession = Depends(get_db)) -
     """
     declared = request.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > MAX_WEBHOOK_BYTES:
+        metrics.BILLING_WEBHOOKS.labels("too_large").inc()
         raise HTTPException(status_code=413, detail="Payload too large")
     chunks: list[bytes] = []
     size = 0
     async for chunk in request.stream():  # stop reading at the cap, whatever the headers say
         size += len(chunk)
         if size > MAX_WEBHOOK_BYTES:
+            metrics.BILLING_WEBHOOKS.labels("too_large").inc()
             raise HTTPException(status_code=413, detail="Payload too large")
         chunks.append(chunk)
     raw = b"".join(chunks)
@@ -63,14 +66,17 @@ async def paddle_webhook(request: Request, db: AsyncSession = Depends(get_db)) -
             tolerance=settings.billing_webhook_tolerance_seconds,
         )
     except InvalidSignatureError as e:
+        metrics.BILLING_WEBHOOKS.labels("invalid_signature").inc()
         raise HTTPException(status_code=400, detail="Invalid signature") from e
     try:
         payload = json.loads(raw)
         envelope = WebhookEnvelope.model_validate(payload)
     except (ValueError, ValidationError) as e:
+        metrics.BILLING_WEBHOOKS.labels("malformed").inc()
         raise HTTPException(status_code=400, detail="Not a webhook event") from e
     outcome = await apply_webhook(db, envelope, payload)
     await db.commit()
+    metrics.BILLING_WEBHOOKS.labels(outcome).inc()
     return {"outcome": outcome}
 
 

@@ -84,6 +84,11 @@ class Settings(BaseSettings):
     # Where the fake provider delivers its signed webhooks (through the gateway in compose).
     billing_fake_webhook_url: str = "http://localhost:8000/auth/billing/webhooks/paddle"
 
+    # Operations (F11): JSON log level, and the port that serves Prometheus metrics. No port means
+    # no metrics server (tests, bare runs). Never the app port, so /metrics is not reachable through it.
+    log_level: str = "INFO"
+    metrics_port: int | None = Field(default=None, ge=1, le=65535)
+
     @model_validator(mode="after")
     def check_billing(self) -> Self:
         if self.billing_provider == "paddle":

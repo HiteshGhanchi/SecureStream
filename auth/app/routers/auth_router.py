@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import metrics
 from app.core.config import settings
 from app.core.csrf import require_trusted_origin
 from app.core.db import get_db
@@ -93,6 +94,7 @@ def token_response(session: Session) -> JSONResponse:
 
 
 def login_error_redirect(code: str) -> RedirectResponse:
+    metrics.count_login("sso", code)
     separator = "&" if "?" in settings.login_error_redirect_url else "?"
     url = f"{settings.login_error_redirect_url}{separator}{urlencode({'error': code})}"
     response = RedirectResponse(url, status_code=303)
@@ -199,6 +201,7 @@ async def callback(
         return login_error_redirect("login_failed")
 
     await db.commit()
+    metrics.count_login("sso", "success")
 
     response = RedirectResponse(settings.login_success_redirect_url, status_code=303)
     clear_login_cookie(response)
@@ -211,6 +214,7 @@ async def refresh(request: Request, db: AsyncSession = Depends(get_db)) -> JSONR
     """New access token plus a new refresh cookie; the old refresh token stops working."""
     presented = request.cookies.get(REFRESH_COOKIE)
     if presented is None:
+        metrics.TOKEN_REFRESHES.labels("missing").inc()
         raise HTTPException(status_code=401, detail="No refresh token")
 
     try:
@@ -218,11 +222,13 @@ async def refresh(request: Request, db: AsyncSession = Depends(get_db)) -> JSONR
     except RefreshTokenError as e:
         # Keep any revocation the failed attempt triggered (reuse detection, inactive user).
         await db.commit()
+        metrics.TOKEN_REFRESHES.labels("rejected").inc()
         response = JSONResponse(status_code=401, content={"detail": str(e)})
         clear_refresh_cookie(response)
         return response
 
     await db.commit()
+    metrics.TOKEN_REFRESHES.labels("ok").inc()
     return token_response(session)
 
 

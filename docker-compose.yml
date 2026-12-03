@@ -202,11 +202,14 @@ services:
       # The seeded issuers are http://localhost:8080 (what browsers use); auth itself reaches
       # Keycloak by its container name.
       OIDC_BACKCHANNEL_REWRITES: '{"http://localhost:8080": "http://keycloak:8080"}'
+      # Prometheus metrics on their own port, inside the compose network only (F11).
+      METRICS_PORT: "9464"
     volumes:
       - ./auth:/app
-    # Not published: reached only through the gateway (ADR 0002).
+    # Not published: reached only through the gateway (ADR 0002). 9464 serves metrics.
     expose:
       - "8000"
+      - "9464"
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]

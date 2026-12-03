@@ -15,6 +15,7 @@ from app.billing import fake_events
 from app.billing.provider import BillingProviderError, ChangePreview, CheckoutSession, PortalLinks
 from app.billing.signature import sign
 from app.core.config import settings
+from app.core.observability import request_id_var
 from app.models.db_models import BillingSubscription
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,10 @@ class HttpWebhookSender:
             "Paddle-Signature": sign(body, self.secret, int(time.time())),
             "Content-Type": "application/json",
         }
+        # The webhook a simulated checkout causes shares the request id of the call that caused it.
+        request_id = request_id_var.get()
+        if request_id:
+            headers["X-Request-Id"] = request_id
         try:
             async with httpx.AsyncClient(transport=self.transport, timeout=10) as client:
                 response = await client.post(self.url, content=body, headers=headers)
