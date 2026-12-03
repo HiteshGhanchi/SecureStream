@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { Navigate } from 'react-router'
 import { safeNext } from '../../auth/guards'
 import { useSession } from '../../auth/SessionContext'
@@ -11,6 +12,11 @@ import { LandingPage } from './LandingPage'
  */
 export function HomePage() {
   const session = useSession()
+  // Read once (renders must not have side effects; React may render twice in development).
+  const [next] = useState(() => safeNext(sessionStorage.getItem('securestream.next')))
+  useEffect(() => {
+    if (session.status === 'signed-in') sessionStorage.removeItem('securestream.next')
+  }, [session.status])
   if (session.status === 'loading') {
     return (
       <div className="full-page-center">
@@ -19,8 +25,6 @@ export function HomePage() {
     )
   }
   if (session.status === 'signed-in') {
-    const next = safeNext(sessionStorage.getItem('securestream.next'))
-    sessionStorage.removeItem('securestream.next')
     return <Navigate to={next} replace />
   }
   return <LandingPage />

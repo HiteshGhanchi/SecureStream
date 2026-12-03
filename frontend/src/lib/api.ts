@@ -38,7 +38,14 @@ async function send(path: string, opts: Options, token: string | null): Promise<
 async function parse<T>(res: Response): Promise<T> {
   if (res.status === 204) return undefined as T
   const text = await res.text()
-  const body = text ? (JSON.parse(text) as unknown) : null
+  let body: unknown
+  try {
+    body = text ? (JSON.parse(text) as unknown) : null
+  } catch {
+    // An HTML error page from a proxy: report the status, not a JSON parse error.
+    if (!res.ok) throw errorFromBody(res.status, null)
+    throw new ApiError(res.status, 'The server sent an answer that could not be read.')
+  }
   if (!res.ok) throw errorFromBody(res.status, body)
   return body as T
 }

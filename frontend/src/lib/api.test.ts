@@ -69,6 +69,12 @@ describe('api', () => {
     expect(err).toMatchObject({ status: 400, code: 'invalid_code', message: 'That code is not right', details: { attempts_left: 2 } })
   })
 
+  it('reports the status, not a parse error, for an HTML error page', async () => {
+    setAccessToken('tok', 600)
+    fetchMock.mockResolvedValueOnce(new Response('<html>Bad gateway</html>', { status: 502, headers: { 'Content-Type': 'text/html' } }))
+    await expect(api('/x')).rejects.toMatchObject({ status: 502, message: expect.stringMatching(/unavailable/) })
+  })
+
   it('returns undefined for 204', async () => {
     setAccessToken('tok', 600)
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))

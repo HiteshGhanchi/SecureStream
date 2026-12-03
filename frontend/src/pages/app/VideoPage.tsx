@@ -19,7 +19,7 @@ export function VideoPage() {
   const me = useMe()
   const video = useResource<Video>(
     id,
-    async (signal) => (await api<{ video: Video }>(`/api/media/videos/${id}`, { signal })).video,
+    async (signal) => (await api<{ video: Video }>(`/api/media/videos/${encodeURIComponent(id)}`, { signal })).video,
     { pollMs: 4000, shouldPoll: (v) => IN_PROGRESS.includes(v.status) },
   )
 

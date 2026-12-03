@@ -18,6 +18,9 @@ export function parseEmails(raw: string): string[] {
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+// media-service limits (sharing.ts createSharesBody).
+const MAX_RECIPIENTS = 20
+const MAX_MESSAGE = 500
 
 type Props = { videoId: string; open: boolean; onClose: () => void; onShared: (shares: Share[]) => void }
 
@@ -47,7 +50,7 @@ function ShareForm({ videoId, onShared, onClose }: { videoId: string; onShared: 
     const bad = list.filter((x) => !EMAIL.test(x))
     if (list.length === 0) return setError('Enter at least one email address.')
     if (bad.length) return setError(`These do not look like email addresses: ${bad.join(', ')}`)
-    if (list.length > 50) return setError('Share with at most 50 people at a time.')
+    if (list.length > MAX_RECIPIENTS) return setError(`Share with at most ${MAX_RECIPIENTS} people at a time.`)
     setBusy(true)
     setError(null)
     try {
@@ -95,7 +98,7 @@ function ShareForm({ videoId, onShared, onClose }: { videoId: string; onShared: 
     <form className="stack" onSubmit={submit}>
       <TextAreaField
         label="Recipients"
-        hint="One or more email addresses, separated by commas or new lines. Each person gets their own link and confirms a code sent to that address."
+        hint={`Up to ${MAX_RECIPIENTS} email addresses, separated by commas or new lines. Each person gets their own link and confirms a code sent to that address.`}
         rows={3}
         required
         autoFocus
@@ -125,7 +128,7 @@ function ShareForm({ videoId, onShared, onClose }: { videoId: string; onShared: 
           error="Enter a number from 1 to 1000."
         />
       </div>
-      <TextAreaField label="Message" hint="Optional. Added to the invitation email." rows={2} maxLength={1000} value={message} onChange={(e) => setMessage(e.target.value)} />
+      <TextAreaField label="Message" hint="Optional. Added to the invitation email." rows={2} maxLength={MAX_MESSAGE} value={message} onChange={(e) => setMessage(e.target.value)} />
       {error ? <Notice kind="error">{error}</Notice> : null}
       <div className="actions">
         <button type="submit" className="button button--primary" disabled={busy}>

@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../lib/api'
-import { logout, onTokenChange, refreshAccessToken } from '../lib/session'
+import { ensureAccessToken, logout, onTokenChange } from '../lib/session'
 import type { Me } from '../lib/types'
 import { SessionContext, type SessionState, type SessionValue } from './SessionContext'
 
-/** Ask the refresh cookie whether there is a session, and load who it belongs to. */
+/** Load who is signed in: the token in memory if there is one (a sign-in just set it), otherwise
+ * ask the refresh cookie. Reusing the token avoids rotating the cookie for nothing. */
 async function loadSession(): Promise<SessionState> {
   try {
-    const token = await refreshAccessToken()
+    const token = await ensureAccessToken()
     if (!token) return { status: 'signed-out' }
     return { status: 'signed-in', me: await api<Me>('/auth/me') }
   } catch {

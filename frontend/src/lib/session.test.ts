@@ -52,6 +52,17 @@ describe('session', () => {
     expect(seen).toContain(null)
   })
 
+  it('does not let a refresh that answers late undo a newer sign-in (magic link)', async () => {
+    let resolve: (r: Response) => void = () => undefined
+    fetchMock.mockReturnValue(new Promise<Response>((r) => (resolve = r)))
+    const pending = refreshAccessToken()
+    // Meanwhile a magic link signs the person in.
+    setAccessToken('from-magic-link', 600)
+    resolve(json(401, { detail: 'Refresh token expired' }))
+    expect(await pending).toBe('from-magic-link')
+    expect(getAccessToken()).toBe('from-magic-link')
+  })
+
   it('throws on other errors without dropping a valid token', async () => {
     setAccessToken('still-good', 600)
     fetchMock.mockResolvedValueOnce(json(503, { detail: 'down' }))

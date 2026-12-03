@@ -13,6 +13,8 @@ type Listener = (token: string | null) => void
 
 let accessToken: string | null = null
 let expiresAt = 0
+// Bumped on every token change, so a refresh that answers late cannot undo a newer sign-in.
+let generation = 0
 let inFlight: Promise<string | null> | null = null
 const listeners = new Set<Listener>()
 
@@ -27,6 +29,7 @@ export function getAccessToken(): string | null {
 export function setAccessToken(token: string | null, expiresInSeconds = 0): void {
   accessToken = token
   expiresAt = token ? Date.now() + Math.max(0, expiresInSeconds - EARLY_SECONDS) * 1000 : 0
+  generation += 1
   for (const listener of listeners) listener(token)
 }
 
@@ -38,13 +41,18 @@ export function onTokenChange(listener: Listener): () => void {
 type TokenResponse = { access_token: string; expires_in: number }
 
 async function callRefresh(): Promise<string | null> {
+  const before = generation
   const res = await fetch(`${API_BASE_URL}/auth/refresh`, { method: 'POST', credentials: 'include' })
+  // A sign-in finished while this refresh was in flight (a magic link, say): its token wins.
+  const superseded = generation !== before
   if (res.status === 401) {
+    if (superseded) return getAccessToken()
     setAccessToken(null)
     return null
   }
   if (!res.ok) throw errorFromBody(res.status, await res.json().catch(() => null))
   const body = (await res.json()) as TokenResponse
+  if (superseded && getAccessToken()) return getAccessToken()
   setAccessToken(body.access_token, body.expires_in)
   return body.access_token
 }

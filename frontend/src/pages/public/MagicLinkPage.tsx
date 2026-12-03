@@ -23,14 +23,16 @@ const consumed = new Set<string>()
 export function MagicLinkPage() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
-  const { reload } = useSession()
+  const { reload, status } = useSession()
   const token = params.get('token') ?? ''
   const malformed = token.length < 20
   const [error, setError] = useState<string | null>(malformed ? (CONSUME_ERRORS.invalid ?? null) : null)
   const started = useRef(false)
 
   useEffect(() => {
-    if (malformed || started.current || consumed.has(token)) return
+    // Wait for the start-up session check: its refresh answer (and the cookie it may clear)
+    // must not land after this sign-in and undo it.
+    if (status === 'loading' || malformed || started.current || consumed.has(token)) return
     started.current = true
     consumed.add(token)
     api<{ access_token: string; expires_in: number }>('/auth/magic-link/consume', { method: 'POST', body: { token }, auth: false })
@@ -43,7 +45,7 @@ export function MagicLinkPage() {
         const code = err instanceof ApiError ? err.code : null
         setError((code && CONSUME_ERRORS[code]) || messageOf(err))
       })
-  }, [token, malformed, navigate, reload])
+  }, [status, token, malformed, navigate, reload])
 
   return (
     <PublicShell>

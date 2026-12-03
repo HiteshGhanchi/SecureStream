@@ -43,6 +43,12 @@ export function Player({ start, poster, title }: Props) {
   const startRef = useRef(start)
   // The hls.js error handler is registered once; it calls whatever restart is current.
   const restartRef = useRef<() => void>(() => undefined)
+  // Bumped on mount and unmount: a load that finishes for an unmounted player does nothing.
+  const mountRef = useRef(0)
+  // One restart at a time: a single expiry makes hls.js report several failed requests.
+  const restartingRef = useRef(false)
+  // The playback token expired while paused (heartbeat refused): start a new session on play.
+  const staleRef = useRef(false)
 
   const [error, setError] = useState<string | null>(null)
   const [watermark, setWatermark] = useState<string | null>(null)
@@ -56,14 +62,18 @@ export function Player({ start, poster, title }: Props) {
     startRef.current = start
   })
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (mount: number) => {
     const video = videoRef.current
     if (!video) return
     const playback = await startRef.current()
+    if (mount !== mountRef.current) return
     playbackRef.current = playback
+    staleRef.current = false
     setWatermark(playback.watermark.text)
 
     const { default: Hls } = await import('hls.js')
+    if (mount !== mountRef.current) return
+    setError(null)
     if (Hls.isSupported()) {
       if (!hlsRef.current) {
         const hls = new Hls({ enableWorker: true, capLevelToPlayerSize: true })
@@ -115,6 +125,7 @@ export function Player({ start, poster, title }: Props) {
   }, [])
 
   const restart = useCallback(async () => {
+    if (restartingRef.current) return
     const now = Date.now()
     restartsRef.current = restartsRef.current.filter((t) => now - t < RESTART_WINDOW_MS)
     if (restartsRef.current.length >= MAX_RESTARTS) {
@@ -122,12 +133,15 @@ export function Player({ start, poster, title }: Props) {
       return
     }
     restartsRef.current.push(now)
+    restartingRef.current = true
     const video = videoRef.current
     if (video) resumeRef.current = { time: video.currentTime, playing: !video.paused }
     try {
-      await load()
+      await load(mountRef.current)
     } catch (err) {
       setError(messageOf(err))
+    } finally {
+      restartingRef.current = false
     }
   }, [load])
 
@@ -136,8 +150,17 @@ export function Player({ start, poster, title }: Props) {
   }, [restart])
 
   useEffect(() => {
-    load().catch((err: unknown) => setError(messageOf(err)))
+    const mount = ++mountRef.current
+    // Started one tick later: in development React mounts, unmounts and mounts again at once,
+    // and the cleanup cancels this timer, so only one playback session is opened.
+    const timer = window.setTimeout(() => {
+      load(mount).catch((err: unknown) => {
+        if (mount === mountRef.current) setError(messageOf(err))
+      })
+    }, 0)
     return () => {
+      window.clearTimeout(timer)
+      mountRef.current += 1
       hlsRef.current?.destroy()
       hlsRef.current = null
     }
@@ -145,7 +168,7 @@ export function Player({ start, poster, title }: Props) {
 
   // Heartbeats: who watched and how far. keepalive lets the last one leave with the page.
   useEffect(() => {
-    const send = () => {
+    const send = (final = false) => {
       const playback = playbackRef.current
       const video = videoRef.current
       if (!playback || !video) return
@@ -154,8 +177,17 @@ export function Player({ start, poster, title }: Props) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ position_seconds: Math.floor(video.currentTime), playing: !video.paused && !video.ended }),
         keepalive: true,
-      }).catch(() => undefined)
+      })
+        .then((res) => {
+          // The playback token (in the URL) lives 5 minutes; segments keep playing longer. When
+          // heartbeats are refused, open a new session now, or on the next play if paused.
+          if (res.status !== 401 || final) return
+          if (!video.paused && !video.ended) restartRef.current()
+          else staleRef.current = true
+        })
+        .catch(() => undefined)
     }
+    const onPageHide = () => send(true)
     let timer: number | undefined
     const schedule = () => {
       const seconds = playbackRef.current?.heartbeat_interval_seconds ?? 15
@@ -165,11 +197,11 @@ export function Player({ start, poster, title }: Props) {
       }, seconds * 1000)
     }
     schedule()
-    window.addEventListener('pagehide', send)
+    window.addEventListener('pagehide', onPageHide)
     return () => {
       window.clearTimeout(timer)
-      window.removeEventListener('pagehide', send)
-      send()
+      window.removeEventListener('pagehide', onPageHide)
+      send(true)
     }
   }, [])
 
@@ -212,6 +244,9 @@ export function Player({ start, poster, title }: Props) {
           controlsList="nodownload nofullscreen noremoteplayback"
           disablePictureInPicture
           onContextMenu={(e) => e.preventDefault()}
+          onPlay={() => {
+            if (staleRef.current) restartRef.current()
+          }}
           onError={() => {
             if (!hlsRef.current) restartRef.current()
           }}

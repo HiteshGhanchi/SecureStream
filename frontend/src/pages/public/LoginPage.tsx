@@ -17,6 +17,7 @@ export const LOGIN_ERRORS: Record<string, string> = {
   account_disabled: 'This account has been deactivated. Ask your company administrator.',
   idp_timeout: 'Your company sign-in did not answer in time. Try again.',
   idp_unavailable: 'Your company sign-in is unavailable right now. Try again shortly.',
+  sso_not_configured: 'Single sign-on is not set up for your company any more. Sign in again to get an email link.',
   login_failed: 'Signing in failed. Try again.',
 }
 

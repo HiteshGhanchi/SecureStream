@@ -48,6 +48,14 @@ export function RedirectIfSignedIn({ children, to = '/videos' }: { children: Rea
 
 /** Where to go after signing in: a same-site path from ?next=, else the library. */
 export function safeNext(raw: string | null): string {
-  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return '/videos'
-  return raw
+  if (!raw || !raw.startsWith('/')) return '/videos'
+  // Let the URL parser decide, the way the browser will: it strips tabs and new lines and treats
+  // `\` as `/`, so string checks alone miss "/\t/evil.com". Only this app's own origin passes.
+  try {
+    const url = new URL(raw, window.location.origin)
+    if (url.origin !== window.location.origin) return '/videos'
+    return url.pathname + url.search + url.hash
+  } catch {
+    return '/videos'
+  }
 }

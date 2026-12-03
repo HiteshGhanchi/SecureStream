@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { TextAreaField, TextField } from '../../components/Field'
 import { Notice } from '../../components/ui'
@@ -33,6 +33,9 @@ function UploadForm({ onDone }: { onDone: (video: Video) => void }) {
   const [error, setError] = useState<string | null>(null)
   const controller = useRef<AbortController | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  // Closing the dialog (Esc, ×) unmounts the form: stop the upload rather than leave it running unseen.
+  useEffect(() => () => controller.current?.abort(), [])
 
   const choose = (f: File | null | undefined) => {
     if (!f) return
