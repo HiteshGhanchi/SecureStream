@@ -28,6 +28,9 @@ def validate_origin(origin: str) -> str:
         raise ValueError(f"{origin!r} must have no path, query or fragment (and no trailing slash)")
     if parts.username is not None or parts.password is not None or "@" in parts.netloc:
         raise ValueError(f"{origin!r} must not contain user information")
+    if parts.netloc.endswith(":") or port == {"http": 80, "https": 443}[parts.scheme]:
+        # Browsers omit an empty or default port from Origin, so this could never match.
+        raise ValueError(f"{origin!r}: leave out an empty or default port")
     host = parts.netloc.rsplit(":", 1)[0] if port is not None else parts.netloc
     if parts.scheme == "http" and host not in LOOPBACK_HOSTS:
         raise ValueError(f"{origin!r}: plain http is allowed only for localhost; use https")

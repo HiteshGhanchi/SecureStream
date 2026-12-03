@@ -82,10 +82,23 @@ async def _resolve(host: str) -> list[str]:
     return [str(info[4][0]) for info in infos]
 
 
+# IPv6 ranges that carry an IPv4 address: IPv4-compatible (deprecated) and NAT64. Python counts
+# them as global, but on a NAT64 network 64:ff9b::a9fe:a9fe reaches 169.254.169.254.
+_EMBEDDED_IPV4 = (
+    ipaddress.ip_network("::/96"),
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("64:ff9b:1::/48"),
+)
+
+
 def _is_public(address: str) -> bool:
-    ip = ipaddress.ip_address(address.split("%", 1)[0])
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(address.split("%", 1)[0])
+    if isinstance(ip, ipaddress.IPv6Address):
+        if any(ip in network for network in _EMBEDDED_IPV4):
+            return False
+        embedded = ip.ipv4_mapped or ip.sixtofour or (ip.teredo[1] if ip.teredo else None)
+        if embedded is not None:
+            ip = embedded
     # is_global is False for loopback, private, link-local (cloud metadata at 169.254.169.254),
     # shared/CGNAT, reserved and unspecified ranges.
     return ip.is_global and not ip.is_multicast

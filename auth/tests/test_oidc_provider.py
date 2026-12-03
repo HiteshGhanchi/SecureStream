@@ -215,6 +215,10 @@ async def test_discovery_goes_to_the_backchannel_address_but_checks_the_public_i
         ("https://mixed.example.com", ["8.8.8.8", "127.0.0.1"]),
         ("https://mapped.example.com", ["::ffff:127.0.0.1"]),
         ("https://link-local.example.com", ["fe80::1"]),
+        ("https://compat.example.com", ["::a9fe:a9fe"]),
+        ("https://nat64.example.com", ["64:ff9b::a9fe:a9fe"]),
+        ("https://6to4.example.com", ["2002:a9fe:a9fe::1"]),
+        ("https://teredo.example.com", ["2001:0:4136:e378:8000:63bf:5601:5601"]),
         ("https://zero.example.com", ["0.0.0.0"]),  # noqa: S104 (an address to refuse, not a bind)
     ],
 )

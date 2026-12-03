@@ -17,6 +17,9 @@ INVALID_ORIGINS = [
     "a.example",
     "https://",
     "https://a.example:99999",
+    "https://a.example:443",
+    "http://localhost:80",
+    "https://a.example:",
 ]
 VALID_ORIGINS = [
     "http://localhost:5173",
