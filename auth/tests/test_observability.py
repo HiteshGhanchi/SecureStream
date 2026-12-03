@@ -11,7 +11,7 @@ from app.main import app
 
 client = TestClient(app)
 
-FORBIDDEN_LABELS = {"company_id", "user_id", "video_id", "request_id", "email", "path", "error"}
+FORBIDDEN_LABELS = {"company_id", "user_id", "video_id", "request_id", "email", "path", "error", "token"}
 
 
 def _count(route: str, status_class: str, method: str = "GET") -> float:

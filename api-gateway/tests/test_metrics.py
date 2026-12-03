@@ -14,7 +14,7 @@ from app.observability import JsonFormatter, redact_path, route_label
 from app.rate_limit import Decision, Limit
 from tests.test_gateway import bearer, client, limiter, upstream  # noqa: F401  (fixtures)
 
-FORBIDDEN_LABELS = {"company_id", "user_id", "video_id", "request_id", "email", "path", "error"}
+FORBIDDEN_LABELS = {"company_id", "user_id", "video_id", "request_id", "email", "path", "error", "token"}
 
 
 def sample(name: str, labels: dict[str, str] | None = None) -> float:

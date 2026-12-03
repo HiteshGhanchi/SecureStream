@@ -19,7 +19,7 @@ export const notFoundHandler: RequestHandler = (_req, _res, next) => {
   next(new HttpError(404, 'not_found', 'Not found'))
 }
 
-// Error bodies match the gateway and auth: {detail, code, request_id}.
+// Error bodies: {detail, code, details, request_id}. The gateway and auth send {detail, request_id}; all three carry request_id.
 export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   const requestId = String(req.id ?? '')
   if (err instanceof HttpError) {
