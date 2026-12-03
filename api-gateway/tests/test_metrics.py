@@ -101,6 +101,14 @@ def test_playback_tokens_are_redacted_from_logged_paths(path: str, logged: str) 
     assert redact_path(path) == logged
 
 
+def test_uvicorn_access_log_is_off() -> None:
+    from app.core.config import settings
+    from app.observability import configure_logging
+
+    configure_logging(settings.log_level)
+    assert logging.getLogger("uvicorn.access").disabled
+
+
 def test_log_lines_name_the_service() -> None:
     record = logging.LogRecord("gateway.test", logging.INFO, __file__, 1, "hi", (), None)
     line = json.loads(JsonFormatter().format(record))

@@ -64,6 +64,9 @@ def configure_logging(level: str) -> None:
         logger = logging.getLogger(name)
         logger.handlers = []
         logger.propagate = True
+    # Our access line replaces uvicorn's, which logs raw paths (playback tokens included). Turned off
+    # here because --no-access-log is not applied to the worker process under --reload.
+    logging.getLogger("uvicorn.access").disabled = True
     # One access-log line per request already covers upstream calls.
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
