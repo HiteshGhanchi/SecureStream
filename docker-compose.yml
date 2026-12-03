@@ -65,7 +65,7 @@ services:
     volumes:
       - ./keycloak/import:/opt/keycloak/data/import:ro
     ports:
-      - "8080:8080"
+      - "${BIND_HOST:-127.0.0.1}:8080:8080"
     healthcheck:
       <<: *healthcheck-defaults
       retries: 40
@@ -82,7 +82,7 @@ services:
     # Dev only: catches every email (share invitations, one-time codes). Inbox at localhost:8025.
     image: axllent/mailpit:v1.34.0
     ports:
-      - "${MAILPIT_UI_PORT:-8025}:8025"
+      - "${BIND_HOST:-127.0.0.1}:${MAILPIT_UI_PORT:-8025}:8025"
     expose:
       - "1025"
     healthcheck:
@@ -160,7 +160,7 @@ services:
       - object_storage_data:/data
       - ./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
     ports:
-      - "${S3_PORT:-8333}:8333"
+      - "${BIND_HOST:-127.0.0.1}:${S3_PORT:-8333}:8333"
     healthcheck:
       <<: *healthcheck-defaults
       retries: 30
@@ -269,7 +269,7 @@ services:
       # --reload only reads the source.
       - ./api-gateway:/app:ro
     ports:
-      - "8001:8001"
+      - "${BIND_HOST:-127.0.0.1}:8001:8001"
     # Metrics: reachable by Prometheus inside the network, never published.
     expose:
       - "9464"
@@ -425,7 +425,7 @@ services:
       API_ORIGIN: http://localhost:8001
       STORAGE_ORIGIN: http://localhost:${S3_PORT:-8333}
     ports:
-      - "${FRONTEND_PORT:-5173}:8080"
+      - "${BIND_HOST:-127.0.0.1}:${FRONTEND_PORT:-5173}:8080"
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
