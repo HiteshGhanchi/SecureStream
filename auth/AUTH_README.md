@@ -199,8 +199,9 @@ if it is missing or unusable. Create one with:
 python generate_signing_key.py /path/to/signing-key.pem --public /path/to/signing-key.pub.pem
 ```
 
-Dev compose does this on first start (`GENERATE_DEV_SIGNING_KEY=true`, written to the
-gitignored `auth/.keys/`). Never enable that elsewhere: each replica would invent its own key.
+Dev compose does this on first start (`GENERATE_DEV_SIGNING_KEY=true`, written to `/keys` in the
+`auth_dev_keys` volume, the only path the container can write). Running auth outside Docker, the
+`.env` path `.keys/` is gitignored. Never enable that elsewhere: each replica would invent its own key.
 
 To rotate:
 

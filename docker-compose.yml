@@ -8,6 +8,15 @@ x-healthcheck-defaults: &healthcheck-defaults
   retries: 20
   start_period: 10s
 
+# Our own services (F12): a read-only root filesystem, no Linux capabilities, no privilege gain
+# through setuid binaries, and a process cap. Only /tmp (and named volumes) can be written.
+x-hardened: &hardened
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  tmpfs: ["/tmp:size=64m"]
+  pids_limit: 512
+
 services:
   auth-postgres:
     image: postgres:18.7
@@ -168,12 +177,14 @@ services:
         condition: service_healthy
 
   auth:
+    <<: *hardened
     build:
       context: ./auth
     environment:
       DATABASE_URL: postgresql+asyncpg://${AUTH_DB_USER:-postgres}:${AUTH_DB_PASSWORD:-postgres}@auth-postgres:5432/securestream_auth
-      # Dev signing key, generated on first start into auth/.keys/ (gitignored).
-      JWT_PRIVATE_KEY_PATH: /app/.keys/dev-signing-key.pem
+      # Dev signing key, generated on first start into the auth_dev_keys volume (the only path auth
+      # can write; the source mount is read-only).
+      JWT_PRIVATE_KEY_PATH: /keys/dev-signing-key.pem
       GENERATE_DEV_SIGNING_KEY: "true"
       # Plain http in dev; cookies are Secure everywhere else.
       COOKIE_SECURE: "false"
@@ -205,7 +216,8 @@ services:
       # Prometheus metrics on their own port, inside the compose network only (F11).
       METRICS_PORT: "9464"
     volumes:
-      - ./auth:/app
+      - ./auth:/app:ro
+      - auth_dev_keys:/keys
     # Not published: reached only through the gateway (ADR 0002). 9464 serves metrics.
     expose:
       - "8000"
@@ -222,6 +234,7 @@ services:
         condition: service_healthy
 
   api-gateway:
+    <<: *hardened
     build:
       context: ./api-gateway
     environment:
@@ -242,7 +255,8 @@ services:
       --no-access-log --no-server-header --no-proxy-headers
       --h11-max-incomplete-event-size 16384
     volumes:
-      - ./api-gateway:/app
+      # --reload only reads the source.
+      - ./api-gateway:/app:ro
     ports:
       - "8001:8001"
     # Metrics: reachable by Prometheus inside the network, never published.
@@ -258,7 +272,10 @@ services:
         condition: service_healthy
 
   media-migrate:
-    # Applies media-service's Prisma migrations once, then exits.
+    # Applies media-service's Prisma migrations once, then exits. Not read-only: the Prisma CLI may
+    # write its cache under HOME.
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     build:
       context: ./media-service
       target: migrate
@@ -270,6 +287,7 @@ services:
         condition: service_healthy
 
   media-service:
+    <<: *hardened
     build:
       context: ./media-service
       target: runtime
@@ -312,6 +330,7 @@ services:
         condition: service_healthy
 
   media-worker:
+    <<: *hardened
     # Same image as media-service: publishes the outbox to Kafka and applies processor results.
     image: securestream-media-service
     command: ["node", "dist/worker.js"]
@@ -344,10 +363,17 @@ services:
         condition: service_completed_successfully
 
   video-processor:
+    <<: *hardened
     build:
       context: ./video-processor
       dockerfile: Dockerfile.prod
     restart: unless-stopped
+    # Sources and renditions go to a volume, not tmpfs: a source can be gigabytes and a 4-hour video's
+    # renditions about 18 GB. FFmpeg's memory and thread use are bounded here.
+    volumes:
+      - processor_temp:/app/temp
+    mem_limit: 3g
+    pids_limit: 256
     environment:
       KAFKA_BROKERS: kafka:9094
       AWS_REGION: us-east-1
@@ -373,6 +399,9 @@ services:
         condition: service_completed_successfully
 
   frontend:
+    <<: *hardened
+    # nginx's entrypoint writes the rendered config into conf.d; its pid and temp files are in /tmp.
+    tmpfs: ["/tmp:size=64m,uid=101,gid=101", "/etc/nginx/conf.d:size=1m,uid=101,gid=101"]
     # The production build served by nginx. For live reload during development, stop this
     # service (`docker compose stop frontend`) and run `npm run dev` in frontend/ on the same port.
     build:
@@ -443,3 +472,5 @@ volumes:
   kafka_data:
   object_storage_data:
   prometheus_data:
+  auth_dev_keys:
+  processor_temp:

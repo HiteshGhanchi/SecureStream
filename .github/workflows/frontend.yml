@@ -50,7 +50,9 @@ jobs:
 
       - name: Production image sends the security headers
         run: |
-          docker run -d --name frontend-ci -p 8080:8080 securestream-frontend:ci
+          # Hardened as in compose: read-only, with only /tmp and conf.d writable.
+          docker run -d --name frontend-ci -p 8080:8080 --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:uid=101,gid=101 --tmpfs /etc/nginx/conf.d:uid=101,gid=101 securestream-frontend:ci
           trap 'docker rm -f frontend-ci >/dev/null' EXIT
           for _ in $(seq 1 20); do curl -fsS -o /dev/null http://localhost:8080/ && break; sleep 0.5; done
           headers=$(curl -fsSI http://localhost:8080/)
