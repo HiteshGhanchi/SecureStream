@@ -1,6 +1,7 @@
 // Plan limits against a real, migrated Postgres (F10, ADR 0010): the limits come from the token's
 // `ent` claim; usage is measured from media's own tables, per company only.
 import request from 'supertest'
+import { v7 as uuidv7 } from 'uuid'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { createDb } from '../src/db.js'
 import { bearer, buildApp, FakeStorage, type TokenOptions } from './helpers.js'
@@ -104,5 +105,72 @@ describe('transcode minutes', () => {
     await db.usageMonth.create({ data: { companyId: 1, month: lastMonth, transcodeSeconds: 99_999n } })
     await db.usageMonth.create({ data: { companyId: 2, month: thisMonth(), transcodeSeconds: 99_999n } })
     expect((await startUpload({ ...alice, ent: { transcode_minutes: 1 } }, 100)).status).toBe(201)
+  })
+})
+
+describe('active share links', () => {
+  async function readyVideo(companyId = 1) {
+    const id = uuidv7()
+    return db.video.create({
+      data: {
+        id,
+        companyId,
+        uploaderId: 10,
+        uploaderDisplay: 'alice@companya.com',
+        title: 'Board update',
+        originalFilename: 'v.mp4',
+        contentType: 'video/mp4',
+        sizeBytes: 100n,
+        rawKey: `raw/${companyId}/${id}`,
+        status: 'ready',
+        hlsPlaylistKey: `hls/${companyId}/${id}/master.m3u8`,
+        durationSeconds: 60,
+      },
+    })
+  }
+
+  async function share(who: TokenOptions, videoId: string, emails: string[]) {
+    return request(app).post(`/api/media/videos/${videoId}/shares`).set(await bearer(who)).send({ emails })
+  }
+
+  const two = { ...alice, ent: { active_links: 2 } }
+
+  it('refuses a batch that would go over the limit, as a whole', async () => {
+    const video = await readyVideo()
+    expect((await share(two, video.id, ['a@x.com'])).status).toBe(201)
+    const res = await share(two, video.id, ['b@x.com', 'c@x.com'])
+    expect(res.status).toBe(403)
+    expect(res.body).toMatchObject({ code: 'plan_limit_reached', details: { limit: 'active_links', used: 1, max: 2, requested: 2 } })
+    expect(await db.shareLink.count()).toBe(1)
+  })
+
+  it('does not count revoked, expired or used-up links', async () => {
+    const video = await readyVideo()
+    const base = { companyId: 1, videoId: video.id, createdBy: 10, createdByDisplay: 'alice@companya.com' }
+    await db.shareLink.createMany({
+      data: [
+        { ...base, id: uuidv7(), slug: 'revoked00001', recipientEmail: 'r@x.com', revokedAt: new Date() },
+        { ...base, id: uuidv7(), slug: 'expired00001', recipientEmail: 'e@x.com', expiresAt: new Date(Date.now() - 1000) },
+        { ...base, id: uuidv7(), slug: 'usedup000001', recipientEmail: 'u@x.com', maxViews: 1, viewCount: 1 },
+      ],
+    })
+    expect((await share(two, video.id, ['a@x.com', 'b@x.com'])).status).toBe(201)
+  })
+
+  it('keeps existing links working after a downgrade below their number', async () => {
+    const video = await readyVideo()
+    const created = await share({ ...alice, ent: { active_links: 5 } }, video.id, ['a@x.com', 'b@x.com', 'c@x.com'])
+    expect(created.status).toBe(201)
+    expect((await share({ ...alice, ent: { active_links: 1 } }, video.id, ['d@x.com'])).status).toBe(403)
+    const slug = String(created.body.shares[0].url).split('/s/')[1]
+    const landing = await request(app).get(`/api/media/share/${slug}`)
+    expect(landing.body.status).toBe('active')
+  })
+
+  it('counts only the caller’s company', async () => {
+    const theirs = await readyVideo(2)
+    await share({ ...mallory, role: 'admin', ent: { active_links: 2 } }, theirs.id, ['a@x.com', 'b@x.com'])
+    const ours = await readyVideo()
+    expect((await share(two, ours.id, ['a@x.com', 'b@x.com'])).status).toBe(201)
   })
 })

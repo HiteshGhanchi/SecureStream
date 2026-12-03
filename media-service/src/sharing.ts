@@ -13,6 +13,7 @@ import { HttpError, notFound } from './errors.js'
 import type { ShareLink, Video } from './generated/prisma/client.js'
 import type { Mailer } from './mailer.js'
 import { linkStatus, linkStatusError, startPlayback, type PlaybackDeps } from './playback.js'
+import { activeLinks, lockCompanyQuota, planLimitError } from './usage.js'
 import { TokenError } from './tokens.js'
 
 export interface SharingDeps extends PlaybackDeps {
@@ -91,23 +92,37 @@ export function sharingRoutes(deps: SharingDeps): Router {
       throw new HttpError(400, 'invalid_request', 'expires_at must be in the future and within a year')
     }
 
-    const links = await db.$transaction(
-      body.emails.map((email) =>
-        db.shareLink.create({
-          data: {
-            id: uuidv7(),
-            companyId: identity.companyId,
-            videoId: video.id,
-            slug: newSlug(),
-            recipientEmail: email,
-            createdBy: identity.userId,
-            createdByDisplay: identity.email,
-            expiresAt,
-            maxViews: body.max_views ?? null,
-          },
-        }),
-      ),
-    )
+    // The plan's active-link limit is checked and the links created under the company's quota lock,
+    // so concurrent shares cannot together go over it. A batch over the limit is refused whole.
+    const links = await db.$transaction(async (tx) => {
+      const ent = identity.entitlements
+      if (ent?.active_links != null) {
+        await lockCompanyQuota(tx, identity.companyId)
+        const used = await activeLinks(tx, identity.companyId)
+        if (used + body.emails.length > ent.active_links) {
+          throw planLimitError('active_links', identity, used, ent.active_links, { requested: body.emails.length })
+        }
+      }
+      const created = []
+      for (const email of body.emails) {
+        created.push(
+          await tx.shareLink.create({
+            data: {
+              id: uuidv7(),
+              companyId: identity.companyId,
+              videoId: video.id,
+              slug: newSlug(),
+              recipientEmail: email,
+              createdBy: identity.userId,
+              createdByDisplay: identity.email,
+              expiresAt,
+              maxViews: body.max_views ?? null,
+            },
+          }),
+        )
+      }
+      return created
+    })
 
     // After the commit: a link exists even if its email fails, and the sender is told.
     const results = await Promise.all(

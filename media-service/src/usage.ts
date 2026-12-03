@@ -43,6 +43,17 @@ export async function transcodeSecondsThisMonth(tx: Tx, companyId: number, now =
   return Number(rows[0]?.seconds ?? 0n)
 }
 
+/** Links that still work: not revoked, not expired, view limit not reached. */
+export async function activeLinks(tx: Tx, companyId: number, now = new Date()): Promise<number> {
+  const rows = await tx.$queryRaw<{ count: bigint }[]>`
+    SELECT count(*) AS count FROM share_links
+    WHERE company_id = ${companyId}
+      AND revoked_at IS NULL
+      AND (expires_at IS NULL OR expires_at > ${now})
+      AND (max_views IS NULL OR view_count < max_views)`
+  return Number(rows[0]?.count ?? 0n)
+}
+
 export type LimitName = 'storage' | 'transcode_minutes' | 'active_links'
 
 /** 403 with what was hit, how much is used and the maximum, so the app can explain it. */
