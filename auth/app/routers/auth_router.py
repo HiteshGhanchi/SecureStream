@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.core.csrf import require_trusted_origin
 from app.core.db import get_db
 from app.core.keys import get_jwks
+from app.core.observability import request_id_var
 from app.schemas.auth_schemas import LoginInitRequest, LoginMethodResponse, TokenResponse
 from app.services.auth_service import (
     IdTokenError,
@@ -223,7 +224,9 @@ async def refresh(request: Request, db: AsyncSession = Depends(get_db)) -> JSONR
         # Keep any revocation the failed attempt triggered (reuse detection, inactive user).
         await db.commit()
         metrics.TOKEN_REFRESHES.labels("rejected").inc()
-        response = JSONResponse(status_code=401, content={"detail": str(e)})
+        response = JSONResponse(
+            status_code=401, content={"detail": str(e), "request_id": request_id_var.get()}
+        )
         clear_refresh_cookie(response)
         return response
 

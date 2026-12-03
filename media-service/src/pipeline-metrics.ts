@@ -1,8 +1,10 @@
 // Pipeline metrics, reported by media-worker (F11, ADR 0011): the outbox backlog and the videos
 // waiting for the processor (from the database, the source of truth), Kafka consumer lag (from the
 // broker), what happened to each processor event, and how long an upload takes to become playable.
-// Gauges are computed when Prometheus scrapes, cached for 10 seconds, and keep their last value if
-// the database or the broker does not answer.
+// Gauges are computed when Prometheus scrapes and cached for 10 seconds. If the database or the
+// broker does not answer, they show no value rather than a stale one: labelled series disappear, the
+// others are NaN. securestream_monitor_errors_total counts the failure once, and the alert
+// PipelineMonitorFailing fires on it (OutboxStuck and TranscodeBacklog cannot fire meanwhile).
 import { Counter, Gauge, Histogram } from '@prometheus-io/client'
 import type { Logger } from 'pino'
 import type { Db } from './db.js'
@@ -43,9 +45,8 @@ const monitorErrors = new Counter({
 })
 
 /** Lag per consumer group: the topics each group reads. */
-export const LAG_GROUPS: Record<string, readonly string[]> = {
-  'video-processor': ['video.uploaded'],
-  'media-service': CONSUMED_TOPICS,
+export function lagGroups(processorGroup: string): Record<string, readonly string[]> {
+  return { [processorGroup]: ['video.uploaded'], 'media-service': CONSUMED_TOPICS }
 }
 
 export interface Watermark {
@@ -79,17 +80,26 @@ export interface LagAdmin {
   fetchTopicOffsets(topic: string, options?: { timeout?: number }): Promise<Watermark[]>
 }
 
-function cached<T>(load: () => Promise<T>): () => Promise<T | undefined> {
+/**
+ * Caches a successful result for CACHE_MS; concurrent callers share one load. A failure is reported
+ * once to `onError` and rethrown to every caller waiting on that load.
+ */
+function cached<T>(load: () => Promise<T>, onError: () => void): () => Promise<T> {
   let at = 0
   let value: T | undefined
-  let pending: Promise<T | undefined> | undefined
+  let pending: Promise<T> | undefined
   return () => {
-    if (Date.now() - at < CACHE_MS) return Promise.resolve(value)
+    if (value !== undefined && Date.now() - at < CACHE_MS) return Promise.resolve(value)
     pending ??= load()
       .then((v) => {
         value = v
         at = Date.now()
         return v
+      })
+      .catch((err: unknown) => {
+        value = undefined
+        onError()
+        throw err
       })
       .finally(() => {
         pending = undefined
@@ -98,7 +108,12 @@ function cached<T>(load: () => Promise<T>): () => Promise<T | undefined> {
   }
 }
 
-export function registerPipelineGauges(db: Db, admin: LagAdmin | undefined, log: Logger): void {
+export function registerPipelineGauges(
+  db: Db,
+  admin: LagAdmin | undefined,
+  log: Logger,
+  processorGroup = 'video-processor',
+): void {
   const backlog = cached(async () => {
     const [row] = await db.$queryRaw<{ unpublished: bigint; oldest: Date | null }[]>`
       SELECT count(*) AS unpublished, min(occurred_at) AS oldest FROM outbox WHERE published_at IS NULL`
@@ -106,17 +121,15 @@ export function registerPipelineGauges(db: Db, admin: LagAdmin | undefined, log:
       SELECT status::text AS status, count(*) AS n FROM videos
       WHERE status IN ('uploaded', 'processing') GROUP BY status`
     return { unpublished: Number(row?.unpublished ?? 0), oldest: row?.oldest ?? null, videos }
+  }, () => {
+    monitorErrors.inc({ source: 'db' })
   })
 
-  const readBacklog = async () => {
-    try {
-      return await backlog()
-    } catch (err) {
-      monitorErrors.inc({ source: 'db' })
-      log.warn({ err }, 'pipeline gauges: database query failed')
-      return undefined
-    }
-  }
+  // One failure is counted and logged once (in `cached`), however many gauges read it.
+  const readBacklog = () => backlog().catch((err: unknown) => {
+    log.warn({ err }, 'pipeline gauges: database query failed')
+    return undefined
+  })
 
   new Gauge({
     name: 'securestream_outbox_unpublished',
@@ -124,7 +137,7 @@ export function registerPipelineGauges(db: Db, admin: LagAdmin | undefined, log:
     registers: [registry],
     async collect() {
       const b = await readBacklog()
-      if (b) this.set(b.unpublished)
+      this.set(b ? b.unpublished : NaN)
     },
   })
   new Gauge({
@@ -133,7 +146,8 @@ export function registerPipelineGauges(db: Db, admin: LagAdmin | undefined, log:
     registers: [registry],
     async collect() {
       const b = await readBacklog()
-      if (b) this.set(b.oldest ? Math.max(0, (Date.now() - b.oldest.getTime()) / 1000) : 0)
+      if (!b) return this.set(NaN)
+      this.set(b.oldest ? Math.max(0, (Date.now() - b.oldest.getTime()) / 1000) : 0)
     },
   })
   new Gauge({
@@ -143,7 +157,7 @@ export function registerPipelineGauges(db: Db, admin: LagAdmin | undefined, log:
     registers: [registry],
     async collect() {
       const b = await readBacklog()
-      if (!b) return
+      if (!b) return this.reset()
       for (const status of ['uploaded', 'processing']) {
         this.set({ status }, Number(b.videos.find((v) => v.status === status)?.n ?? 0))
       }
@@ -153,7 +167,7 @@ export function registerPipelineGauges(db: Db, admin: LagAdmin | undefined, log:
   if (!admin) return
   const lag = cached(async () => {
     const result: { group: string; topic: string; lag: number }[] = []
-    for (const [group, topics] of Object.entries(LAG_GROUPS)) {
+    for (const [group, topics] of Object.entries(lagGroups(processorGroup))) {
       const committed = await admin.fetchOffsets({ groupId: group, topics: [...topics], timeout: KAFKA_TIMEOUT_MS })
       for (const topic of topics) {
         const watermarks = await admin.fetchTopicOffsets(topic, { timeout: KAFKA_TIMEOUT_MS })
@@ -162,6 +176,12 @@ export function registerPipelineGauges(db: Db, admin: LagAdmin | undefined, log:
       }
     }
     return result
+  }, () => {
+    monitorErrors.inc({ source: 'kafka' })
+  })
+  const readLag = () => lag().catch((err: unknown) => {
+    log.warn({ err }, 'pipeline gauges: consumer lag unavailable')
+    return undefined
   })
   new Gauge({
     name: 'securestream_kafka_consumer_lag',
@@ -169,12 +189,9 @@ export function registerPipelineGauges(db: Db, admin: LagAdmin | undefined, log:
     labelNames: ['group', 'topic'] as const,
     registers: [registry],
     async collect() {
-      try {
-        for (const row of (await lag()) ?? []) this.set({ group: row.group, topic: row.topic }, row.lag)
-      } catch (err) {
-        monitorErrors.inc({ source: 'kafka' })
-        log.warn({ err }, 'pipeline gauges: consumer lag unavailable')
-      }
+      const rows = await readLag()
+      if (!rows) return this.reset()
+      for (const row of rows) this.set({ group: row.group, topic: row.topic }, row.lag)
     },
   })
 }

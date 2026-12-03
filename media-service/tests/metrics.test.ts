@@ -8,7 +8,8 @@ import { createApp } from '../src/app.js'
 import type { Db } from '../src/db.js'
 import { createLogger } from '../src/log.js'
 import { httpDuration, registry, startMetricsServer } from '../src/metrics.js'
-import { consumerLag } from '../src/pipeline-metrics.js'
+import { pino } from 'pino'
+import { consumerLag, registerPipelineGauges } from '../src/pipeline-metrics.js'
 import { bearer, buildApp, FakeMailer, FakeStorage, testConfig, tokens, verify } from './helpers.js'
 
 const FORBIDDEN_LABELS = ['company_id', 'user_id', 'video_id', 'request_id', 'email', 'path', 'error', 'token']
@@ -115,6 +116,33 @@ describe('log lines', () => {
     expect(line).toMatchObject({ level: 'info', service: 'media-service', request_id: 'rid-log-1' })
     expect(new Date(line.ts).toISOString()).toBe(line.ts)
     expect(line.req.url).toBe('/no/such/path')
+
+    await request(app).get('/api/media/playback/secret-playback-token/master.m3u8').set('X-Request-Id', 'rid-log-2')
+    const playback = lines.map((l) => JSON.parse(l)).find((l) => l.request_id === 'rid-log-2')
+    expect(playback.req.url).toBe('/api/media/playback/[token]/master.m3u8')
+    expect(lines.join('\n')).not.toContain('secret-playback-token')
+  })
+})
+
+describe('pipeline gauges', () => {
+  it('show no value while the database fails, and the failure is counted once per scrape', async () => {
+    let calls = 0
+    const failingDb = {
+      $queryRaw: async () => {
+        calls++
+        throw new Error('database down')
+      },
+    } as unknown as Db
+    registerPipelineGauges(failingDb, undefined, pino({ level: 'silent' }))
+    await registry.metrics()
+    // The error counter is serialised before the gauges, so a failure shows on the next scrape.
+    const text = await registry.metrics()
+    expect(text).toMatch(/^securestream_outbox_oldest_unpublished_age_seconds nan$/im)
+    expect(text).toMatch(/^securestream_outbox_unpublished nan$/im)
+    expect(text).not.toMatch(/^securestream_videos\{/m)
+    expect(text).toMatch(/^securestream_monitor_errors_total\{source="db"\} [12]$/m)
+    // One query (and one counted failure) per scrape, shared by the three gauges.
+    expect(calls).toBe(2)
   })
 })
 

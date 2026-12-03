@@ -1,6 +1,6 @@
 // Prometheus metrics (F11, ADR 0011). Served with /health and /ready on their own port
 // (METRICS_PORT, off unless set). Labels are fixed enumerations only: video, company and request
-// ids stay in the logs (tests/metrics.test.ts checks this).
+// ids stay in the logs (tests/job.test.ts checks this).
 import { createServer, type Server } from 'node:http'
 import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from '@prometheus-io/client'
 
@@ -75,6 +75,11 @@ export function startMetricsServer(port: number, ready: () => boolean): Server {
     } else {
       res.writeHead(404).end()
     }
+  })
+  server.on('error', (err) => {
+    // A taken port is a configuration mistake: say so and stop, rather than run without metrics.
+    console.error(JSON.stringify({ level: 'fatal', msg: 'metrics server failed', port, error: String(err) }))
+    process.exit(1)
   })
   server.listen(port, '0.0.0.0')
   return server

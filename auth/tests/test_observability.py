@@ -69,12 +69,40 @@ def test_requests_are_counted_by_route_template() -> None:
 
 
 def test_unknown_methods_are_folded() -> None:
-    before = _count("unmatched", "4xx", method="_OTHER")
-    client.request("FOO", "/auth/.well-known/jwks.json")
-    assert (
-        _count("unmatched", "4xx", method="_OTHER") + _count("/auth/.well-known/jwks.json", "4xx", "_OTHER")
-        >= before + 1
-    )
+    before = _count("/auth/.well-known/jwks.json", "4xx", method="_OTHER")
+    response = client.request("FOO", "/auth/.well-known/jwks.json")
+    assert response.status_code == 405
+    assert _count("/auth/.well-known/jwks.json", "4xx", method="_OTHER") == before + 1
+
+
+def test_unhandled_errors_answer_json_with_the_request_id(monkeypatch) -> None:
+    from unittest.mock import Mock
+
+    from fastapi import FastAPI
+
+    from app.core import observability
+    from app.core.observability import RequestContextMiddleware
+
+    # A mock, not caplog: Alembic's logging config in the migration tests disables existing loggers.
+    error_logger = Mock()
+    monkeypatch.setattr(observability, "error_logger", error_logger)
+    logged_with: list[str | None] = []
+    error_logger.exception.side_effect = lambda *_: logged_with.append(observability.request_id_var.get())
+
+    broken = FastAPI()
+    broken.add_middleware(RequestContextMiddleware)
+
+    @broken.get("/boom")
+    async def boom() -> None:
+        raise RuntimeError("kaput")
+
+    test_client = TestClient(broken, raise_server_exceptions=False)
+    response = test_client.get("/boom", headers={"X-Request-Id": "rid-500"})
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Internal server error", "request_id": "rid-500"}
+    assert response.headers["x-request-id"] == "rid-500"
+    # Logged while the request id was still set, so the traceback line carries it.
+    assert logged_with == ["rid-500"]
 
 
 def test_health_checks_are_not_counted() -> None:

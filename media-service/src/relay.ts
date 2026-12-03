@@ -28,7 +28,7 @@ export interface Publisher {
  * Returns how many rows were published.
  */
 export async function relayBatch(db: Db, publisher: Publisher, batchSize: number): Promise<number> {
-  return db.$transaction(
+  const published = await db.$transaction(
     async (tx) => {
       const claimed = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM outbox
@@ -36,7 +36,7 @@ export async function relayBatch(db: Db, publisher: Publisher, batchSize: number
         ORDER BY occurred_at, id
         LIMIT ${batchSize}
         FOR UPDATE SKIP LOCKED`
-      if (claimed.length === 0) return 0
+      if (claimed.length === 0) return []
 
       const ids = claimed.map((row) => row.id)
       const rows = await tx.outboxEvent.findMany({ where: { id: { in: ids } }, orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }] })
@@ -55,12 +55,14 @@ export async function relayBatch(db: Db, publisher: Publisher, batchSize: number
         })),
       )
       await tx.outboxEvent.updateMany({ where: { id: { in: ids } }, data: { publishedAt: new Date() } })
-      for (const row of rows) outboxPublished.inc({ type: row.type })
-      return rows.length
+      return rows.map((row) => row.type)
     },
     // Publishing waits for the broker's acknowledgement; allow for a slow broker.
     { timeout: 30_000, maxWait: 5_000 },
   )
+  // Counted once committed: a failed commit means the rows are sent again.
+  for (const type of published) outboxPublished.inc({ type })
+  return published.length
 }
 
 /** Delete published outbox rows and processed event ids older than the retention period. */

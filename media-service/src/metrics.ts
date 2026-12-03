@@ -104,6 +104,11 @@ export function startMetricsServer(port: number, ready: () => boolean = () => tr
       res.writeHead(404).end()
     }
   })
+  server.on('error', (err) => {
+    // A taken port is a configuration mistake: say so and stop, rather than run without metrics.
+    console.error(JSON.stringify({ level: 'fatal', msg: 'metrics server failed', port, error: String(err) }))
+    process.exit(1)
+  })
   server.listen(port, '0.0.0.0')
   return server
 }

@@ -124,13 +124,15 @@ def error_response(status_code: int, detail: str, request_id: str) -> JSONRespon
     return JSONResponse(status_code=status_code, content={"detail": detail, "request_id": request_id})
 
 
-async def _relay(upstream: httpx.Response, url: str) -> AsyncIterator[bytes]:
+async def _relay(upstream: httpx.Response, upstream_name: str) -> AsyncIterator[bytes]:
     try:
         async for chunk in upstream.aiter_raw():
             yield chunk
     except httpx.HTTPError as e:
-        # Headers are already sent; all that can be done is to stop and log it.
-        logger.warning("Upstream body interrupted", extra={"fields": {"upstream_url": url, "error": repr(e)}})
+        # Headers are already sent; all that can be done is to stop and log it. Never the URL: a
+        # playback path carries a token (the access line has the redacted path and request id).
+        fields = {"upstream": upstream_name, "error": repr(e)}
+        logger.warning("Upstream body interrupted", extra={"fields": fields})
         raise
 
 
@@ -176,7 +178,7 @@ async def forward_request(
         return error_response(502, "Upstream service unavailable", request_id)
 
     return StreamingResponse(
-        _relay(upstream, str(url)),
+        _relay(upstream, _upstream_name(upstream_base)),
         status_code=upstream.status_code,
         headers=client_response_headers(upstream.headers),
         background=BackgroundTask(upstream.aclose),

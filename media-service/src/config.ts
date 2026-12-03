@@ -78,7 +78,14 @@ const workerSchema = schema.extend({
   RELAY_POLL_INTERVAL_MS: z.coerce.number().int().min(50).default(500),
   // Published outbox rows and processed event ids are kept this long, then deleted.
   EVENT_RETENTION_DAYS: z.coerce.number().int().min(1).default(7),
+  // The video processor's consumer group (its KAFKA_GROUP_ID), for the transcode-queue lag metric.
+  PROCESSOR_GROUP_ID: z.string().default('video-processor'),
 })
+
+// Metrics are never served on the app port (ADR 0011).
+const differentPorts = (c: { PORT: number; METRICS_PORT?: number | undefined }) => c.METRICS_PORT !== c.PORT
+const portMessage = { message: 'METRICS_PORT must differ from PORT', path: ['METRICS_PORT'] }
+const appSchema = schema.refine(differentPorts, portMessage)
 
 export type Config = z.infer<typeof schema>
 export type WorkerConfig = z.infer<typeof workerSchema>
@@ -96,7 +103,7 @@ function parse<T extends z.ZodType>(target: T, env: Record<string, string | unde
   return result.data
 }
 
-export const loadConfig = (env: Record<string, string | undefined> = process.env): Config => parse(schema, env)
+export const loadConfig = (env: Record<string, string | undefined> = process.env): Config => parse(appSchema, env)
 
 export const loadWorkerConfig = (env: Record<string, string | undefined> = process.env): WorkerConfig =>
   parse(workerSchema, env)

@@ -5,14 +5,12 @@ enumerations only: company, user and request ids stay in the logs (tests/test_me
 this). auth has the same HTTP metric (auth/app/core/metrics.py): keep the two in step.
 """
 
-import os
+from wsgiref.simple_server import WSGIServer
 
-# Must be set before prometheus_client is imported: drops the `_created` series.
-os.environ.setdefault("PROMETHEUS_DISABLE_CREATED_SERIES", "True")
+from prometheus_client import Counter, Histogram, disable_created_metrics, start_http_server
 
-from wsgiref.simple_server import WSGIServer  # noqa: E402
-
-from prometheus_client import Counter, Histogram, start_http_server  # noqa: E402
+# No `_created` series: they double the series count and nothing here uses them.
+disable_created_metrics()
 
 # Named after the OpenTelemetry HTTP semantic convention, so dashboards survive a move to OTel.
 HTTP_DURATION = Histogram(

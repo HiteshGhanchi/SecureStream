@@ -48,7 +48,7 @@ async function main(): Promise<void> {
   const admin = config.METRICS_PORT ? kafka.admin() : undefined
   if (admin) {
     await admin.connect()
-    registerPipelineGauges(db, admin, log)
+    registerPipelineGauges(db, admin, log, config.PROCESSOR_GROUP_ID)
   }
   ready = true
 

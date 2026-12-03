@@ -30,6 +30,7 @@ _QUIET_PATHS = frozenset({"/health", "/ready"})
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 
 access_logger = logging.getLogger("auth.access")
+error_logger = logging.getLogger("auth.error")
 
 
 class JsonFormatter(logging.Formatter):
@@ -102,10 +103,12 @@ class RequestContextMiddleware:
         scope.setdefault("state", {})["request_id"] = request_id
         start = time.perf_counter()
         status = 500
+        started = False
 
         async def send_with_id(message: Message) -> None:
-            nonlocal status
+            nonlocal status, started
             if message["type"] == "http.response.start":
+                started = True
                 status = message["status"]
                 headers = [(k, v) for k, v in message.get("headers", []) if k != REQUEST_ID_HEADER.encode()]
                 headers.append((REQUEST_ID_HEADER.encode(), request_id.encode()))
@@ -114,6 +117,24 @@ class RequestContextMiddleware:
 
         try:
             await self.app(scope, receive, send_with_id)
+        except Exception:
+            # Logged here, while the request id is still set. Starlette's own 500 handler sits
+            # outside this middleware and would answer without the id, so answer here instead.
+            error_logger.exception("unhandled error")
+            if started:
+                raise
+            body = json.dumps({"detail": "Internal server error", "request_id": request_id}).encode()
+            await send_with_id(
+                {
+                    "type": "http.response.start",
+                    "status": 500,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(body)).encode()),
+                    ],
+                }
+            )
+            await send_with_id({"type": "http.response.body", "body": body})
         finally:
             if scope["path"] not in _QUIET_PATHS:
                 duration = time.perf_counter() - start

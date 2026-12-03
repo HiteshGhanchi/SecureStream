@@ -155,6 +155,21 @@ describe('config', () => {
     }
   })
 
+  it('refuses to serve metrics on the app port', () => {
+    const base = {
+      DATABASE_URL: 'postgresql://x',
+      AUTH_JWKS_URL: 'http://auth/jwks',
+      AWS_REGION: 'us-east-1',
+      AWS_ACCESS_KEY_ID: 'k',
+      AWS_SECRET_ACCESS_KEY: 's',
+      S3_RAW_BUCKET: 'raw',
+      S3_HLS_BUCKET: 'hls',
+      PLAYBACK_TOKEN_SECRET: 'x'.repeat(32),
+    }
+    expect(() => loadConfig({ ...base, PORT: '8002', METRICS_PORT: '8002' })).toThrow(/METRICS_PORT/)
+    expect(loadConfig({ ...base, PORT: '8002', METRICS_PORT: '9464' }).METRICS_PORT).toBe(9464)
+  })
+
   it('applies defaults and parses lists', () => {
     const config = loadConfig({
       DATABASE_URL: 'postgresql://x',

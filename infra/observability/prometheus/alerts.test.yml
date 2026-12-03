@@ -48,6 +48,20 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'securestream_monitor_errors_total{job="media-worker", source="db"}'
+        values: "0+4x12"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: PipelineMonitorFailing
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: PipelineMonitorFailing
+        exp_alerts:
+          - exp_labels: { severity: warning, job: media-worker, source: db }
+            exp_annotations: { summary: "media-worker cannot read the pipeline state (db)" }
+
+  - interval: 1m
+    input_series:
       - series: 'securestream_rate_limit_fail_open_total{job="api-gateway"}'
         values: "0 0 3 3"
     alert_rule_test:

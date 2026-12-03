@@ -43,6 +43,16 @@ groups:
         annotations:
           summary: "Outbox events older than a minute are not reaching Kafka"
 
+      # The pipeline gauges disappear while their database or Kafka query fails, so OutboxStuck and
+      # TranscodeBacklog cannot fire then. This one does.
+      - alert: PipelineMonitorFailing
+        expr: increase(securestream_monitor_errors_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "media-worker cannot read the pipeline state ({{ $labels.source }})"
+
       - alert: TranscodeBacklog
         expr: |
           max(securestream_kafka_consumer_lag{group="video-processor"}) > 10

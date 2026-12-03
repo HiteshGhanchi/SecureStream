@@ -101,6 +101,26 @@ def test_playback_tokens_are_redacted_from_logged_paths(path: str, logged: str) 
     assert redact_path(path) == logged
 
 
+def test_unhandled_errors_answer_json_with_the_request_id() -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.observability import RequestContextMiddleware
+
+    broken = FastAPI()
+    broken.add_middleware(RequestContextMiddleware)
+
+    @broken.get("/boom")
+    async def boom() -> None:
+        raise RuntimeError("kaput")
+
+    test_client = TestClient(broken, raise_server_exceptions=False)
+    response = test_client.get("/boom", headers={"X-Request-Id": "rid-500"})
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Internal server error", "request_id": "rid-500"}
+    assert response.headers["x-request-id"] == "rid-500"
+
+
 def test_uvicorn_access_log_is_off() -> None:
     from app.core.config import settings
     from app.observability import configure_logging
