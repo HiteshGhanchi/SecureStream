@@ -1,7 +1,7 @@
 // Every request is authenticated here, independently of the gateway (ADR 0002): the user's
 // access token is verified against auth's JWKS. Identity headers are never trusted.
 import type { RequestHandler } from 'express'
-import { createRemoteJWKSet, errors, jwtVerify, type JWTVerifyGetKey } from 'jose'
+import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose'
 import { z } from 'zod'
 import { HttpError } from './errors.js'
 
@@ -23,8 +23,8 @@ export interface Identity {
   email: string
   role: string
   plan: string
-  /** null when the token carries no (or no usable) `ent` claim: only global limits apply. */
-  entitlements: Entitlements | null
+  /** The plan's limits. Every token carries them; one without a valid `ent` is refused (F12). */
+  entitlements: Entitlements
 }
 
 export type Verifier = (token: string) => Promise<Identity>
@@ -64,20 +64,20 @@ export function createVerifier(keys: JWTVerifyGetKey, issuer: string, audience: 
       email,
       role: typeof payload['role'] === 'string' ? payload['role'] : 'viewer',
       plan: typeof payload['plan'] === 'string' ? payload['plan'] : 'free',
-      entitlements: parseEntitlements(payload['ent']),
+      entitlements: parseEntitlements(payload),
     }
   }
 }
 
 /**
- * Tokens issued before F10 have no `ent` (they expire within 10 minutes of the deploy); a
- * malformed one is ignored the same way. Either way only the global limits apply. Remove this
- * fallback once every running token carries the claim (F12).
+ * Auth puts the plan's limits in every access token. A token without them, or with a malformed
+ * claim, is refused (401 invalid_token) rather than given only the global limits: failing open
+ * would lift every plan limit (F12).
  */
-function parseEntitlements(raw: unknown): Entitlements | null {
-  if (raw === undefined) return null
-  const parsed = entitlementsClaim.safeParse(raw)
-  return parsed.success ? parsed.data : null
+function parseEntitlements(payload: JWTPayload): Entitlements {
+  const parsed = entitlementsClaim.safeParse(payload['ent'])
+  if (!parsed.success) throw new errors.JWTClaimValidationFailed('missing or malformed ent claim', payload, 'ent')
+  return parsed.data
 }
 
 export function requireAuth(verify: Verifier): RequestHandler {

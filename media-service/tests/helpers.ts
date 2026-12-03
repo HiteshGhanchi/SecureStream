@@ -28,7 +28,7 @@ export interface TokenOptions {
   expiresIn?: string | number
   key?: CryptoKey
   extra?: JWTPayload
-  /** The plan's limits (`ent` claim); omitted means a token from before F10. */
+  /** The plan's limits (`ent` claim), over the Free plan's; null leaves the claim out. */
   ent?: Partial<EntitlementsClaim> | null
 }
 
@@ -58,7 +58,7 @@ export async function makeToken(options: TokenOptions = {}): Promise<string> {
     email: options.email ?? 'alice@companya.com',
     role: options.role ?? 'creator',
     plan: options.plan ?? 'free',
-    ...(options.ent ? { ent: { ...FREE_ENT, ...options.ent } } : {}),
+    ...(options.ent === null ? {} : { ent: { ...FREE_ENT, ...options.ent } }),
     ...options.extra,
   })
     .setProtectedHeader({ alg: 'RS256', kid: 'test-key', typ: options.typ ?? 'at+jwt' })

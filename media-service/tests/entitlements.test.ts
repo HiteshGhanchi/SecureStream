@@ -9,13 +9,16 @@ describe('entitlements claim', () => {
     expect(identity.entitlements).toEqual({ ...FREE_ENT, storage_bytes: null, active_links: 3 })
   })
 
-  it('is null for a token from before F10, so only global limits apply', async () => {
-    expect((await verify(await makeToken())).entitlements).toBeNull()
+  it('defaults to the Free plan in test tokens', async () => {
+    expect((await verify(await makeToken())).entitlements).toEqual(FREE_ENT)
   })
 
-  it('is null when malformed, never a crash or a guess', async () => {
-    const identity = await verify(await makeToken({ extra: { ent: { v: 2, storage_bytes: 'lots' } } }))
-    expect(identity.entitlements).toBeNull()
+  it('refuses a token without the claim, so plan limits cannot be skipped', async () => {
+    await expect(verify(await makeToken({ ent: null }))).rejects.toThrow(/ent/)
+  })
+
+  it('refuses a malformed claim, never a crash or a guess', async () => {
+    await expect(verify(await makeToken({ extra: { ent: { v: 2, storage_bytes: 'lots' } } }))).rejects.toThrow(/ent/)
   })
 })
 
@@ -27,6 +30,5 @@ describe('maxUploadBytes', () => {
   it('never goes above the global ceiling', () => {
     const huge = { ...FREE_ENT, max_upload_bytes: testConfig.MAX_UPLOAD_BYTES * 10 }
     expect(maxUploadBytes(huge, testConfig)).toEqual({ max: testConfig.MAX_UPLOAD_BYTES, reason: 'global' })
-    expect(maxUploadBytes(null, testConfig)).toEqual({ max: testConfig.MAX_UPLOAD_BYTES, reason: 'global' })
   })
 })

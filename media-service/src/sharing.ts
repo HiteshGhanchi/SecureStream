@@ -97,7 +97,7 @@ export function sharingRoutes(deps: SharingDeps): Router {
     // so concurrent shares cannot together go over it. A batch over the limit is refused whole.
     const links = await db.$transaction(async (tx) => {
       const ent = identity.entitlements
-      if (ent?.active_links != null) {
+      if (ent.active_links !== null) {
         await lockCompanyQuota(tx, identity.companyId)
         const used = await activeLinks(tx, identity.companyId)
         if (used + body.emails.length > ent.active_links) {

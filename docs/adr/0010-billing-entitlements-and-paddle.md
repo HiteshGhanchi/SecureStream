@@ -66,6 +66,9 @@ Whether to trust API responses for state:
   `null` meaning unlimited. Auth reads the plan and limits again at every refresh, so the buyer's
   app sees a change at its next refresh (the app refreshes right after checkout), and other
   sessions within 10 minutes. This is the same delay ADR 0007 accepts for rate limits.
+  - *Amended in F12:* the claim is required. Auth issues it with every access token (the Free
+    plan's limits if a plan row is ever missing), and media-service refuses a token without a valid
+    `ent` (401 `invalid_token`). The F10 fallback to global limits for older tokens is gone.
 - **Seats are enforced in auth**, not in the token (see below).
 - **media-service meters what it owns:**
   - storage is the sum of uploaded source file sizes. Renditions are not counted. An unfinished

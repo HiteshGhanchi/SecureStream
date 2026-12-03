@@ -82,8 +82,8 @@ export function planLimitError(
 }
 
 /** The largest upload allowed: the plan's maximum, never above the global ceiling. */
-export function maxUploadBytes(entitlements: Entitlements | null, config: Config): { max: number; reason: 'plan' | 'global' } {
-  if (entitlements && entitlements.max_upload_bytes < config.MAX_UPLOAD_BYTES) {
+export function maxUploadBytes(entitlements: Entitlements, config: Config): { max: number; reason: 'plan' | 'global' } {
+  if (entitlements.max_upload_bytes < config.MAX_UPLOAD_BYTES) {
     return { max: entitlements.max_upload_bytes, reason: 'plan' }
   }
   return { max: config.MAX_UPLOAD_BYTES, reason: 'global' }

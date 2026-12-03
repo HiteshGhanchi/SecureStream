@@ -37,9 +37,10 @@ describe('upload size', () => {
     expect(res.body).toMatchObject({ code: 'too_large', details: { max_bytes: 1000, reason: 'plan', plan: 'free' } })
   })
 
-  it('applies only the global maximum to a token without entitlements', async () => {
-    const res = await startUpload(alice, 50 * 1024 * 1024) // below the test config's 100 MB
-    expect(res.status).toBe(201)
+  it('refuses a token without entitlements instead of skipping the plan limits', async () => {
+    const res = await startUpload({ ...alice, ent: null }, 1000)
+    expect(res.status).toBe(401)
+    expect(res.body.code).toBe('invalid_token')
   })
 })
 
@@ -212,8 +213,8 @@ describe('usage endpoint', () => {
     expect(res.body.period.start).toBe(month.toISOString())
   })
 
-  it('reports null limits for a token from before F10', async () => {
-    const res = await request(app).get('/api/media/usage').set(await bearer(alice))
-    expect(res.body.limits).toBeNull()
+  it('refuses a token without entitlements', async () => {
+    const res = await request(app).get('/api/media/usage').set(await bearer({ ...alice, ent: null }))
+    expect(res.status).toBe(401)
   })
 })

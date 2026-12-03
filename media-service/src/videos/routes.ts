@@ -127,21 +127,19 @@ export function videoRoutes(db: Db, storage: Storage, config: Config): Router {
     // counted one after another, and the new pending row reserves its declared size.
     const video = await db.$transaction(async (tx) => {
       const ent = identity.entitlements
-      if (ent) {
-        await lockCompanyQuota(tx, identity.companyId)
-        if (ent.storage_bytes !== null) {
-          const used = await storageUsed(tx, identity.companyId, config)
-          if (used + BigInt(body.sizeBytes) > BigInt(ent.storage_bytes)) {
-            throw planLimitError('storage', identity, Number(used), ent.storage_bytes, { requested: body.sizeBytes })
-          }
+      await lockCompanyQuota(tx, identity.companyId)
+      if (ent.storage_bytes !== null) {
+        const used = await storageUsed(tx, identity.companyId, config)
+        if (used + BigInt(body.sizeBytes) > BigInt(ent.storage_bytes)) {
+          throw planLimitError('storage', identity, Number(used), ent.storage_bytes, { requested: body.sizeBytes })
         }
-        // A soft cap: the length of a video is only known once it is processed, so new uploads stop
-        // once the month's minutes are used up, and uploads already started still finish.
-        if (ent.transcode_minutes !== null) {
-          const seconds = await transcodeSecondsThisMonth(tx, identity.companyId)
-          if (seconds >= ent.transcode_minutes * 60) {
-            throw planLimitError('transcode_minutes', identity, Math.ceil(seconds / 60), ent.transcode_minutes)
-          }
+      }
+      // A soft cap: the length of a video is only known once it is processed, so new uploads stop
+      // once the month's minutes are used up, and uploads already started still finish.
+      if (ent.transcode_minutes !== null) {
+        const seconds = await transcodeSecondsThisMonth(tx, identity.companyId)
+        if (seconds >= ent.transcode_minutes * 60) {
+          throw planLimitError('transcode_minutes', identity, Math.ceil(seconds / 60), ent.transcode_minutes)
         }
       }
       return tx.video.create({
