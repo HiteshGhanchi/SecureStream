@@ -42,5 +42,6 @@ def test_the_webhook_caps_its_own_body() -> None:
         content=b"x" * (MAX_BODY_BYTES + 1),
         headers={"Content-Type": "application/json"},
     )
-    # Not 413: the webhook reads it and refuses the signature instead.
-    assert response.status_code != 413
+    # Not 413: the webhook reads it and refuses the missing signature instead.
+    assert response.status_code == 400
+    assert "signature" in response.text.lower()
