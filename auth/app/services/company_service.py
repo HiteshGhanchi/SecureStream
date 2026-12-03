@@ -123,7 +123,7 @@ async def disconnect_sso(db: AsyncSession, company: Company) -> None:
 
 async def list_users(db: AsyncSession, company: Company) -> list[User]:
     result = await db.execute(
-        select(User).where(User.company_id == company.id).order_by(User.created_at, User.id)
+        select(User).where(User.company_id == company.id).order_by(User.created_at, User.id).limit(1000)
     )
     return list(result.scalars())
 

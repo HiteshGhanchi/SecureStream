@@ -1,6 +1,6 @@
 """Endpoints for signed-in users: their profile, and company administration."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -125,8 +125,9 @@ async def invite_user(
 
 @router.patch("/company/users/{user_id}")
 async def update_user(
-    user_id: int,
     body: UserUpdateRequest,
+    # The users.id column is a 32-bit integer: a larger id would be a database error (500).
+    user_id: int = Path(ge=1, le=2_147_483_647),
     current: CurrentUser = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:

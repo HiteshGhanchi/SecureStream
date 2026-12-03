@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException
 from app.core.config import settings
 from app.core.db import engine
 from app.core.keys import get_jwks
+from app.core.limits import BodyLimitMiddleware
 from app.core.metrics import start_metrics_server
 from app.core.observability import RequestContextMiddleware, configure_logging, request_id_var
 from app.routers.auth_router import router as auth_router
@@ -39,6 +40,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 configure_logging(settings.log_level)
 
 app = FastAPI(title="SecureStream Auth Service", lifespan=lifespan)
+# Inside the request context, so a 413 carries the request id and is logged.
+app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(RequestContextMiddleware)
 
 

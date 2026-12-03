@@ -2,9 +2,9 @@
 
 import json
 import time
-from typing import Any, Literal, NoReturn
+from typing import Annotated, Any, Literal, NoReturn
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +29,8 @@ router = APIRouter(prefix="/auth/billing", tags=["billing"])
 
 # Paddle's events are a few kilobytes; anything far larger is not one of them.
 MAX_WEBHOOK_BYTES = 256 * 1024
+# Paddle transaction ids (and the fake provider's) are txn_ followed by lowercase letters and digits.
+TransactionId = Annotated[str, Path(max_length=64, pattern=r"^txn_[0-9a-z]+$")]
 
 
 @router.get("/plans")
@@ -224,7 +226,9 @@ async def invoices(current: CurrentUser = Depends(require_admin), db: AsyncSessi
 
 @router.get("/invoices/{transaction_id}/pdf")
 async def invoice_pdf(
-    transaction_id: str, current: CurrentUser = Depends(require_admin), db: AsyncSession = Depends(get_db)
+    transaction_id: TransactionId,
+    current: CurrentUser = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
 ) -> dict:
     try:
         url = await billing_service.invoice_pdf(db, get_provider(), current.company.id, transaction_id)
@@ -256,7 +260,9 @@ def _fake() -> FakeProvider:
 
 @router.post("/dev/checkouts/{transaction_id}/complete", status_code=202)
 async def dev_complete_checkout(
-    transaction_id: str, current: CurrentUser = Depends(require_admin), db: AsyncSession = Depends(get_db)
+    transaction_id: TransactionId,
+    current: CurrentUser = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
 ) -> dict:
     provider = _fake()
     row = await db.scalar(

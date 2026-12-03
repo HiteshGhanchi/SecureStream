@@ -3,7 +3,7 @@ import secrets
 from datetime import UTC, datetime
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -153,9 +153,9 @@ async def login_init(
 @router.get("/callback")
 async def callback(
     request: Request,
-    code: str | None = None,
-    state: str | None = None,
-    error: str | None = None,
+    code: str | None = Query(None, max_length=2048),
+    state: str | None = Query(None, max_length=512),
+    error: str | None = Query(None, max_length=256),
     db: AsyncSession = Depends(get_db),
 ) -> RedirectResponse:
     """The IdP sends the browser here. Always redirects to the app, never returns tokens in a URL.

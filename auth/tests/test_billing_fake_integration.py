@@ -243,3 +243,10 @@ async def test_choosing_another_plan_retires_the_older_open_checkout(client, db)
         f"/auth/billing/dev/checkouts/{pro['transaction_id']}/complete", headers=auth(owner)
     )
     assert stale.status_code == 404
+
+
+@pytest.mark.parametrize("transaction_id", ["TXN_ABC", "txn_" + "a" * 61, "pi_123", "txn_a-b"])
+async def test_malformed_transaction_ids_are_422(client, db, transaction_id):
+    _, owner, _ = await company(db, "txn-ids-billing.com")
+    response = await client.get(f"/auth/billing/invoices/{transaction_id}/pdf", headers=auth(owner))
+    assert response.status_code == 422

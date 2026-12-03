@@ -204,3 +204,12 @@ async def test_a_magic_link_refused_for_lack_of_seats_still_works_once_one_is_fr
     member.is_active = False
     await db.flush()
     assert (await client.post("/auth/magic-link/consume", json={"token": token})).status_code == 200
+
+
+@pytest.mark.parametrize("user_id", ["0", "2147483648", "99999999999999999999"])
+async def test_out_of_range_user_ids_are_422_not_500(client, db, user_id):
+    _, owner = await company_with(db, f"ids-{user_id[:4]}-seats.com", members=1)
+    response = await client.patch(
+        f"/auth/company/users/{user_id}", json={"is_active": False}, headers=bearer(owner)
+    )
+    assert response.status_code == 422
