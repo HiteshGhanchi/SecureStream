@@ -56,6 +56,19 @@ jobs:
           curl -s -o /dev/null http://localhost:8001/api/media/playback/smoke-secret-token/master.m3u8
           sleep 1
           if docker compose logs --no-color api-gateway | grep -q smoke-secret-token; then echo "token logged"; exit 1; fi
+          # Security headers (F12): set once by the gateway, upstream copies dropped, no HSTS over http.
+          curl -fsS -D - -o /dev/null http://localhost:8001/auth/billing/plans | grep -qi '^x-content-type-options: nosniff'
+          share_headers="$(curl -sI http://localhost:8001/api/media/share/AAAAAAAAAAAA)"
+          test "$(grep -ci '^content-security-policy:' <<<"$share_headers")" = 1
+          if grep -qi '^strict-transport-security:' <<<"$share_headers"; then echo "HSTS over http"; exit 1; fi
+          # Request limits: an oversized body is refused at the gateway.
+          test "$(head -c 70000 /dev/zero | curl -s -o /dev/null -w '%{http_code}' -X POST --data-binary @- \
+            -H 'Content-Type: application/json' http://localhost:8001/auth/signup)" = "413"
+          # Every app container runs as non-root on a read-only filesystem.
+          for service in auth api-gateway media-service media-worker video-processor frontend; do
+            test "$(docker compose exec -T "$service" id -u)" != 0
+            test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$(docker compose ps -q "$service")")" = true
+          done
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
