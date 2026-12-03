@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { EmptyState, Loadable, Notice, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
-import { formatMoney } from '../../lib/billing'
+import { formatMoney, openFetchedLink } from '../../lib/billing'
 import { messageOf } from '../../lib/errors'
 import { formatDate } from '../../lib/format'
 import type { Invoice } from '../../lib/types'
@@ -16,9 +16,10 @@ export function InvoicesPage() {
     setMessage(null)
     try {
       // A fresh link each time: the provider's invoice links expire within an hour.
-      const { url } = await api<{ url: string | null }>(`/auth/billing/invoices/${encodeURIComponent(invoice.id)}/pdf`)
-      if (url) window.open(url, '_blank', 'noopener,noreferrer')
-      else setMessage('Invoice PDFs are not available in simulated billing mode.')
+      const opened = await openFetchedLink(
+        async () => (await api<{ url: string | null }>(`/auth/billing/invoices/${encodeURIComponent(invoice.id)}/pdf`)).url,
+      )
+      if (!opened) setMessage('Invoice PDFs are not available in simulated billing mode.')
     } catch (err) {
       setMessage(messageOf(err))
     }

@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { useSession } from '../../auth/SessionContext'
 import { Dialog } from '../../components/Dialog'
 import { Loadable, Notice, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
-import { formatMoney, openPaddleCheckout, waitForBilling } from '../../lib/billing'
+import { formatMoney, openFetchedLink, openPaddleCheckout, waitForBilling } from '../../lib/billing'
 import { DEV_TOOLS } from '../../lib/config'
 import { messageOf } from '../../lib/errors'
 import { formatBytes, formatDate } from '../../lib/format'
@@ -12,6 +12,15 @@ import type { BillingState, Plan, PlanId, Usage } from '../../lib/types'
 import { useResource } from '../../lib/useResource'
 
 type Data = { billing: BillingState; plans: Plan[]; usage: Usage | null }
+
+// What each dev simulation should lead to, so the page waits for its webhook.
+const SIMULATED: Record<string, (b: BillingState) => boolean> = {
+  past_due: (b) => b.past_due,
+  recover: (b) => !b.past_due,
+  pause: (b) => b.subscription?.status === 'paused',
+  resume: (b) => b.subscription?.status === 'active',
+  cancel_now: (b) => b.subscription === null,
+}
 
 const STATUS_LABEL: Record<string, string> = {
   trialing: 'Trial',
@@ -39,20 +48,33 @@ export function PlanPage() {
   const [message, setMessage] = useState<{ kind: 'success' | 'error' | 'info'; text: string } | null>(null)
   const [fakeCheckout, setFakeCheckout] = useState<{ transactionId: string; plan: Plan } | null>(null)
   const [switchTo, setSwitchTo] = useState<Plan | null>(null)
+  // Stops waiting for a webhook when the person leaves the page.
+  const unmounted = useRef(new AbortController())
+  useEffect(() => {
+    const controller = new AbortController()
+    unmounted.current = controller
+    return () => controller.abort()
+  }, [])
 
   /** Wait for the provider's webhook, then refresh the token and everything shown. */
   const settle = async (done: (b: BillingState) => boolean, success: string) => {
     setBusy('waiting')
     setMessage({ kind: 'info', text: 'Waiting for the payment provider to confirm…' })
-    const state = await waitForBilling(done)
-    await reloadSession()
-    await data.reload()
-    setBusy(null)
-    setMessage(
-      state
-        ? { kind: 'success', text: success }
-        : { kind: 'info', text: 'The change is taking longer than usual. Refresh this page in a minute.' },
-    )
+    try {
+      const state = await waitForBilling(done, 60_000, unmounted.current.signal)
+      if (unmounted.current.signal.aborted) return
+      await reloadSession()
+      await data.reload()
+      setMessage(
+        state
+          ? { kind: 'success', text: success }
+          : { kind: 'info', text: 'The change is taking longer than usual. Refresh this page in a minute.' },
+      )
+    } catch (err) {
+      setMessage({ kind: 'error', text: messageOf(err) })
+    } finally {
+      setBusy(null)
+    }
   }
 
   const choose = async (plan: Plan) => {
@@ -93,8 +115,10 @@ export function PlanPage() {
 
   const openPortal = async () => {
     try {
-      const links = await api<{ overview: string; update_payment_method: string | null }>('/auth/billing/portal', { method: 'POST' })
-      window.open(links.update_payment_method ?? links.overview, '_blank', 'noopener,noreferrer')
+      await openFetchedLink(async () => {
+        const links = await api<{ overview: string; update_payment_method: string | null }>('/auth/billing/portal', { method: 'POST' })
+        return links.update_payment_method ?? links.overview
+      })
     } catch (err) {
       setMessage({ kind: 'error', text: messageOf(err) })
     }
@@ -117,9 +141,10 @@ export function PlanPage() {
               void act('/auth/billing/subscription/cancel', undefined, (b) => b.subscription?.scheduled_change?.action === 'cancel', 'Your plan will end at the end of this billing period.')
             }
             onKeep={() => void act('/auth/billing/subscription/keep', undefined, (b) => !b.subscription?.scheduled_change, 'Your plan continues.')}
+            onResume={() => void act('/auth/billing/subscription/resume', undefined, (b) => b.subscription?.status === 'active', 'Your plan is active again.')}
             onPortal={() => void openPortal()}
             onSimulate={(scenario) =>
-              void act('/auth/billing/dev/simulate', { scenario }, (b) => (scenario === 'past_due' ? b.past_due : !b.past_due), 'Simulated.')
+              void act('/auth/billing/dev/simulate', { scenario }, SIMULATED[scenario] ?? (() => true), 'Simulated.')
             }
           />
         ) : null}
@@ -180,6 +205,7 @@ function PlanDetails({
   onSwitch,
   onCancel,
   onKeep,
+  onResume,
   onPortal,
   onSimulate,
 }: {
@@ -189,6 +215,7 @@ function PlanDetails({
   onSwitch: (plan: Plan) => void
   onCancel: () => void
   onKeep: () => void
+  onResume: () => void
   onPortal: () => void
   onSimulate: (scenario: string) => void
 }) {
@@ -218,6 +245,14 @@ function PlanDetails({
             <p>Your plan ends on {formatDate(sub?.scheduled_change?.effective_at)}. After that the company moves to Free; nothing is deleted.</p>
             <button type="button" className="button button--secondary" onClick={onKeep} disabled={disabled}>
               Keep my plan
+            </button>
+          </Notice>
+        ) : null}
+        {sub?.status === 'paused' ? (
+          <Notice kind="warning">
+            <p>Your subscription is paused, so the company is on Free limits. Resume it to get your plan back.</p>
+            <button type="button" className="button button--primary" onClick={onResume} disabled={disabled}>
+              Resume subscription
             </button>
           </Notice>
         ) : null}
@@ -269,7 +304,7 @@ function PlanDetails({
                   plan={plan}
                   isCurrent={isCurrent}
                   subscribed={sub !== null}
-                  cancelling={cancelling}
+                  cancelling={cancelling || sub?.status === 'paused'}
                   disabled={disabled}
                   busy={busy === plan.id}
                   onChoose={onChoose}
@@ -289,7 +324,7 @@ function PlanDetails({
             Dev: simulate billing events
           </h2>
           <div className="actions actions--start">
-            {['past_due', 'recover', 'cancel_now'].map((s) => (
+            {['past_due', 'recover', 'pause', 'resume', 'cancel_now'].map((s) => (
               <button key={s} type="button" className="button button--secondary button--small" onClick={() => onSimulate(s)} disabled={disabled}>
                 {s.replace('_', ' ')}
               </button>

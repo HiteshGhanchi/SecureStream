@@ -52,10 +52,12 @@ src/
     errors.ts        one ApiError type for every API failure, with a readable message
     config.ts        build-time settings
     useResource.ts   loads a resource, reloads it, and polls while asked to
+    billing.ts       Paddle.js checkout, waiting for a plan change, money formatting
+    limits.ts        plan and seat limit errors, as sentences
   pages/
     public/          landing, sign-in, sign-up, magic link
     app/             library, video page (watch, settings, sharing, viewer analytics), upload, profile
-    admin/           company, users and roles, plan
+    admin/           company, users and roles, plan, invoices
     share/           recipient page (email code, watch)
   styles/            tokens.css (colours, spacing), base.css, components.css
   test/              test setup
@@ -75,7 +77,7 @@ fixed by the backend's emails and redirects, so change them only together with a
 | `/s/:slug` | recipients | Share link: status, who shared it, the masked recipient, then the code and the player. |
 | `/videos`, `/videos/:id` | signed in | Library, and one video (watch, share, viewer analytics, settings). |
 | `/profile` | signed in | The signed-in person. |
-| `/admin/company`, `/admin/users`, `/admin/plan` | owner and admin | Company settings and domain proof, IdP settings, users and roles, current plan. |
+| `/admin/company`, `/admin/users`, `/admin/plan`, `/admin/billing` | owner and admin | Company settings and domain proof, IdP settings, users and roles, plan and usage, plan changes, invoices. |
 
 ## How it works
 
@@ -117,10 +119,45 @@ tab's memory. Media error codes (`link_revoked`, `link_expired`, `link_exhausted
 (CSS `:user-invalid`). `fieldAria.ts` sets `aria-invalid` and `aria-describedby` to match, and
 announces a new error once through a single polite live region.
 
+## Billing
+
+Owners and admins manage the plan under `/admin/plan` and `/admin/billing`. The API does the work
+and is described in [`auth/AUTH_README.md`](../auth/AUTH_README.md#billing-f10).
+
+- **Plan.** The current plan and its status: a past-due banner with a link to update the payment
+  method, or the date a cancellation takes effect, with "Keep my plan". Usage meters for storage,
+  minutes this month, active links and people. A grid of plans with their limits and placeholder
+  USD prices. Choosing a plan opens a dialog that shows the price now and at renewal. Cancelling
+  moves the company to Free at the end of the period.
+- **Invoices.** Date, number, amount and status. The PDF link is fetched when asked for. In
+  simulated mode no PDF is available, and the page says so.
+- **Checkout.** Paddle.js (`@paddle/paddle-js`) loads on first use and opens Paddle's overlay. With
+  `BILLING_PROVIDER=fake` (what dev compose uses), a "Simulated checkout" dialog opens instead and takes no payment.
+- After a change, the page polls `/auth/billing` until the plan has changed, then refreshes the
+  access token, so the new limits apply at once.
+- Limit errors on upload, share links, people and sign-in are shown as sentences, with a link to the
+  plan page for owners and admins.
+
+The Paddle origins are runtime settings, because Paddle publishes no official list. The Content-
+Security-Policy takes them from these variables. The defaults are set in the [`Dockerfile`](Dockerfile);
+compose does not set them, so override them in the frontend service's environment when needed.
+Values are space-separated origins.
+
+| Variable | Default | Used for |
+|---|---|---|
+| `PADDLE_SCRIPT_ORIGINS` | `https://cdn.paddle.com` | `script-src`: Paddle.js |
+| `PADDLE_FRAME_ORIGINS` | `https://sandbox-buy.paddle.com https://buy.paddle.com` | `frame-src`: the checkout overlay |
+| `PADDLE_CONNECT_ORIGINS` | `https://*.paddle.com` | `connect-src`: requests from the page |
+| `PADDLE_IMG_ORIGINS` | `https://*.paddle.com` | `img-src`: images |
+
+These defaults are not yet verified in a browser. When you run a sandbox checkout, watch the
+browser console for blocked scripts or frames, and tighten the list once you know which origins
+Paddle uses.
+
 ## Testing
 
 ```bash
-npm test          # Vitest + Testing Library: 35 unit tests (API client, session, upload, errors, format, pages)
+npm test          # Vitest + Testing Library: 41 unit tests (API client, session, upload, errors, format, plan limits, money, pages)
 npm run lint      # ESLint
 npm run typecheck # tsc -b --noEmit
 npm run build     # type check, then the production build
@@ -158,9 +195,11 @@ runtime stage is `nginxinc/nginx-unprivileged`, which runs as a non-root user an
 - **Caching:** `/assets/` is fingerprinted and cached for a year; `index.html` is `no-cache`.
 - **Health:** `GET /healthz` returns `ok`, and the image's healthcheck uses it.
 - **Content-Security-Policy:** `nginx/security-headers.inc.template` is filled in at start-up from
-  `API_ORIGIN` (the gateway) and `STORAGE_ORIGIN` (object storage). Scripts and styles come from
-  the app's own origin only (inline styles are allowed). Images, video and segments may also come
-  from object storage. The app cannot be framed (`frame-ancestors 'none'`).
+  `API_ORIGIN` (the gateway), `STORAGE_ORIGIN` (object storage) and the Paddle origins (see
+  [Billing](#billing)). Scripts come from the app's own origin and Paddle's script origin. Styles
+  come from the app's own origin (inline styles are allowed). Images, video and segments may also
+  come from object storage, and images from Paddle. Frames are allowed only for Paddle's checkout.
+  The app cannot be framed (`frame-ancestors 'none'`).
 - **Other headers:** `nosniff`, `Referrer-Policy`, `X-Frame-Options: DENY`, and a `Permissions-Policy`
   that turns off camera, microphone and geolocation.
 
@@ -179,5 +218,6 @@ In production the app and the API must share a site (see Limitations).
   not survive a reload.
 - **No DRM, and the watermark does not prevent copying.** Segments are presigned and short-lived,
   but a viewer can still record the screen.
-- **Plans are read-only.** The plan page shows the current plan. Changing plans and prices arrive
-  with billing (F10). The landing page lists plans without prices.
+- **Billing is simulated unless the API is set to Paddle's sandbox.** Live payments are refused by
+  the API's settings. What going live needs is in [`docs/PADDLE_GO_LIVE.md`](../docs/PADDLE_GO_LIVE.md).
+  The landing page lists plans without prices.
