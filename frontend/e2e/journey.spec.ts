@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { expectVideoPlays, signInWithSso, waitForEmail } from './helpers'
+import { API_URL, captureAccessToken, expectVideoPlays, signInWithSso, waitForEmail } from './helpers'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const SAMPLE = path.join(here, 'fixtures', 'sample.mp4')
@@ -11,7 +11,7 @@ const SAMPLE = path.join(here, 'fixtures', 'sample.mp4')
  * transcoding, watch, share with an outside recipient who verifies a code and watches, revoke the
  * link, and check another company cannot see the video at all.
  */
-test('sign in, upload, watch, share, revoke, and stay invisible to another company', async ({ browser, request }) => {
+test('sign in, upload, watch, share, revoke, and stay invisible to another company', async ({ browser, request, playwright }) => {
   const stamp = Date.now()
   const title = `E2E clip ${stamp}`
   const recipient = `recipient-${stamp}@partner.test`
@@ -19,6 +19,7 @@ test('sign in, upload, watch, share, revoke, and stay invisible to another compa
   // 1. A Company A owner signs in through Company A's identity provider.
   const owner = await browser.newContext()
   const page = await owner.newPage()
+  const aliceToken = captureAccessToken(page)
   await signInWithSso(page, 'alice@companya.com')
 
   // 2. Upload: the file goes straight to object storage with a presigned POST.
@@ -81,10 +82,35 @@ test('sign in, upload, watch, share, revoke, and stay invisible to another compa
   // 8. Someone from Company B gets "not found" for Company A's video, and an empty-looking library.
   const otherCompany = await browser.newContext()
   const other = await otherCompany.newPage()
+  const otherToken = captureAccessToken(other)
   await signInWithSso(other, 'testuser@companyb.com')
   await expect(other.getByText(title)).toHaveCount(0)
   await other.goto(new URL(videoUrl).pathname)
   await expect(other.getByRole('heading', { name: 'Video not found' })).toBeVisible()
+
+  // Through the gateway with Company B's own valid token, every route naming A's video, share or
+  // user answers 404 (F12; the service-level matrices cover the details).
+  const asAlice = await playwright.request.newContext({ baseURL: API_URL, extraHTTPHeaders: { Authorization: `Bearer ${await aliceToken}` } })
+  const asOther = await playwright.request.newContext({ baseURL: API_URL, extraHTTPHeaders: { Authorization: `Bearer ${await otherToken}` } })
+  const videoId = new URL(videoUrl).pathname.split('/').pop()!
+  const shareId = ((await (await asAlice.get(`/api/media/videos/${videoId}/shares`)).json()) as { shares: { id: string }[] }).shares[0]!.id
+  const aliceId = ((await (await asAlice.get('/auth/me')).json()) as { user: { id: number } }).user.id
+  const attempts: [string, string, object?][] = [
+    ['GET', `/api/media/videos/${videoId}`],
+    ['PATCH', `/api/media/videos/${videoId}`, { title: 'pwned' }],
+    ['POST', `/api/media/videos/${videoId}/playback`],
+    ['POST', `/api/media/videos/${videoId}/shares`, { emails: ['x@evil.test'] }],
+    ['GET', `/api/media/videos/${videoId}/shares`],
+    ['DELETE', `/api/media/videos/${videoId}/shares/${shareId}`],
+    ['GET', `/api/media/videos/${videoId}/views`],
+    ['DELETE', `/api/media/videos/${videoId}`],
+    ['PATCH', `/auth/company/users/${aliceId}`, { is_active: false }],
+  ]
+  for (const [method, url, data] of attempts) {
+    const res = await asOther.fetch(url, { method, ...(data ? { data } : {}) })
+    expect(res.status(), `${method} ${url} as Company B`).toBe(404)
+  }
+  await Promise.all([asAlice.dispose(), asOther.dispose()])
 
   // 9. Clean up: the owner deletes the video.
   await page.goto(videoUrl)

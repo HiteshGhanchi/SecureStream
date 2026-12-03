@@ -12,7 +12,7 @@ MEDIA_DB_PORT ?= 5433
 MEDIA_TEST_DB := postgresql://postgres:postgres@localhost:$(MEDIA_DB_PORT)/mediastream_test
 
 .DEFAULT_GOAL := help
-.PHONY: help setup up down reset logs ps test test-unit test-integration e2e lint fmt hooks obs-up obs-check trace scan
+.PHONY: help setup up down reset logs ps test test-unit test-integration e2e lint fmt hooks obs-up obs-check trace scan test-tenancy
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -73,6 +73,10 @@ test-integration: ## Integration tests against the compose databases
 		$(COMPOSE) exec -T media-postgres psql -U postgres -c "CREATE DATABASE mediastream_test"
 	# The vitest global setup applies the Prisma migrations itself.
 	cd media-service && DATABASE_URL=$(MEDIA_TEST_DB) npm run test:integration
+
+test-tenancy: ## The cross-tenant matrices only (needs the compose databases; `make test-integration` runs them too)
+	cd auth && DATABASE_URL=$(AUTH_TEST_DB) .venv/bin/pytest -q -m integration tests/test_tenancy_integration.py
+	cd media-service && DATABASE_URL=$(MEDIA_TEST_DB) npx vitest run --project integration tests/tenancy.int.test.ts
 
 lint: ## Lint and type check every service
 	@for s in $(PY_SERVICES); do \

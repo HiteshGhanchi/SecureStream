@@ -45,3 +45,15 @@ export async function expectVideoPlays(page: Page): Promise<void> {
   })
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 20_000 }).toBeGreaterThan(1)
 }
+
+export const API_URL = process.env['E2E_API_URL'] ?? 'http://localhost:8001'
+
+/**
+ * The access token the app gets from /auth/refresh after the next sign-in on this page. Start it
+ * before signing in. Used to call the API directly, as an attacker with a valid session could.
+ */
+export function captureAccessToken(page: Page): Promise<string> {
+  return page
+    .waitForResponse((r) => r.url() === `${API_URL}/auth/refresh` && r.request().method() === 'POST' && r.ok())
+    .then(async (r) => ((await r.json()) as { access_token: string }).access_token)
+}
