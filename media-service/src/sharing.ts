@@ -156,7 +156,12 @@ export function sharingRoutes(deps: SharingDeps): Router {
   router.get('/:id/shares', async (req, res) => {
     const identity = identityOf(req)
     const video = await findManageableVideo(db, req.params['id'], identity)
-    const links = await db.shareLink.findMany({ where: { videoId: video.id, companyId: identity.companyId }, orderBy: { id: 'desc' } })
+    // The newest 500: enough for any real video, and a bound on the response.
+    const links = await db.shareLink.findMany({
+      where: { videoId: video.id, companyId: identity.companyId },
+      orderBy: { id: 'desc' },
+      take: 500,
+    })
     const progress = await db.playbackSession.groupBy({
       by: ['shareLinkId'],
       where: { videoId: video.id, companyId: identity.companyId, shareLinkId: { not: null } },

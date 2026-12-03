@@ -78,7 +78,8 @@ export function createApp({ config, db, storage, verify, tokens, mailer, logger 
       },
     }),
   )
-  app.use(express.json({ limit: '100kb' }))
+  // Bodies are small JSON (the largest is a 5000-character description); the gateway caps at 64 KiB too.
+  app.use(express.json({ limit: '64kb' }))
 
   // Liveness: the process is up.
   app.get('/health', (_req, res) => {

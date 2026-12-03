@@ -28,6 +28,12 @@ const metricsServer = config.METRICS_PORT ? startMetricsServer(config.METRICS_PO
 const server = app.listen(config.PORT, '0.0.0.0', () => {
   logger.info({ port: config.PORT }, 'media-service listening')
 })
+// A slow client cannot hold a connection open by trickling headers or a body. Node's header size
+// limit (16 KiB) stays as it is. keepAliveTimeout stays above the gateway pool's idle expiry (httpx's
+// 5 s), so the gateway never reuses a connection this side has just closed.
+server.headersTimeout = 20_000
+server.requestTimeout = 30_000
+server.keepAliveTimeout = 10_000
 
 function shutdown(signal: string): void {
   logger.info({ signal }, 'shutting down')

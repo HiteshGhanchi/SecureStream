@@ -42,6 +42,16 @@ describe('ops endpoints', () => {
     expect(res.headers['strict-transport-security']).toBeUndefined()
   })
 
+  it('refuses a JSON body over 64 KiB as invalid_body', async () => {
+    const res = await request(buildApp())
+      .post('/api/media/videos')
+      .set(await bearer())
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify({ title: 'x'.repeat(70 * 1024) }))
+    expect(res.status).toBe(413)
+    expect(res.body.code).toBe('invalid_body')
+  })
+
   it('replaces a malformed request id', async () => {
     const res = await request(buildApp()).get('/health').set('X-Request-Id', 'bad id with spaces')
     expect(res.headers['x-request-id']).not.toBe('bad id with spaces')
