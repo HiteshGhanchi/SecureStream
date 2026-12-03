@@ -85,7 +85,6 @@ def request(headers: dict[str, str]) -> Request:
     "headers",
     [
         {"Origin": "http://localhost:5173"},
-        {"Origin": "http://localhost:5173/"},
         {},
         {"Sec-Fetch-Site": "same-origin"},
     ],
@@ -96,7 +95,13 @@ def test_trusted_or_non_browser_requests_pass(headers):
 
 @pytest.mark.parametrize(
     "headers",
-    [{"Origin": "https://evil.example"}, {"Origin": "null"}, {"Sec-Fetch-Site": "cross-site"}],
+    [
+        {"Origin": "https://evil.example"},
+        {"Origin": "null"},
+        {"Origin": "http://localhost:5173/"},
+        {"Origin": "http://LOCALHOST:5173"},
+        {"Sec-Fetch-Site": "cross-site"},
+    ],
 )
 def test_cross_site_browser_requests_are_refused(headers):
     with pytest.raises(HTTPException) as info:
@@ -114,3 +119,44 @@ async def test_simulated_dns_records(monkeypatch):
     assert await dns_verification.domain_has_token("acme.test", "tok")
     assert dns_verification.record_name("acme.test") == "_securestream-challenge.acme.test"
     dns_verification.clear_simulated_records()
+
+
+INVALID_ORIGINS = [
+    "*",
+    "null",
+    "http://app.example.com",
+    "https://a.example/",
+    "https://a.example/x",
+    "https://a.example?x=1",
+    "https://a.example#x",
+    "https://u@a.example",
+    "https://A.example",
+    "ftp://a",
+    "a.example",
+    "https://",
+    "https://a.example:99999",
+]
+VALID_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:8001",
+    "http://[::1]:5173",
+    "https://app.example.com",
+    "https://app.example.com:8443",
+]
+
+
+@pytest.mark.parametrize("origin", INVALID_ORIGINS)
+def test_untrusted_origin_settings_are_refused(origin):
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    with pytest.raises(ValidationError):
+        Settings(csrf_trusted_origins=[origin])
+
+
+@pytest.mark.parametrize("origin", VALID_ORIGINS)
+def test_exact_origin_settings_are_accepted(origin):
+    from app.core.config import Settings
+
+    assert Settings(csrf_trusted_origins=[origin]).csrf_trusted_origins == [origin]

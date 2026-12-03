@@ -4,7 +4,7 @@ os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 os.environ.setdefault("AUTH_SERVICE_URL", "http://auth.test")
 os.environ.setdefault("MEDIA_SERVICE_URL", "http://media.test")
 os.environ.setdefault("AUTH_JWKS_URL", "http://auth.test/auth/.well-known/jwks.json")
-os.environ.setdefault("CORS_ALLOWED_ORIGINS", '["http://app.test"]')
+os.environ.setdefault("CORS_ALLOWED_ORIGINS", '["https://app.test"]')
 
 import httpx
 import pytest

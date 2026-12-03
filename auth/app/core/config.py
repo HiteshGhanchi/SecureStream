@@ -1,8 +1,10 @@
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.core.origins import validate_origins
 
 
 class Settings(BaseSettings):
@@ -59,7 +61,8 @@ class Settings(BaseSettings):
     smtp_url: str = "smtp://localhost:1025"
     mail_from: str = "SecureStream <no-reply@securestream.local>"
 
-    # CSRF: browser requests to cookie endpoints must come from one of these origins.
+    # CSRF: browser requests to cookie endpoints must come from one of these origins. Each must be an
+    # exact origin (validated at start-up).
     csrf_trusted_origins: list[str] = ["http://localhost:5173", "http://localhost:8001"]
 
     # Billing (F10, ADR 0010). "paddle" talks to Paddle's sandbox; live payments are deliberately
@@ -88,6 +91,11 @@ class Settings(BaseSettings):
     # no metrics server (tests, bare runs). Never the app port, so /metrics is not reachable through it.
     log_level: str = "INFO"
     metrics_port: int | None = Field(default=None, ge=1, le=65535)
+
+    @field_validator("csrf_trusted_origins")
+    @classmethod
+    def origins_are_exact(cls, origins: list[str]) -> list[str]:
+        return validate_origins(origins)
 
     @model_validator(mode="after")
     def check_billing(self) -> Self:

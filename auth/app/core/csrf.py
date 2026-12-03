@@ -14,7 +14,7 @@ from app.core.config import settings
 def require_trusted_origin(request: Request) -> None:
     origin = request.headers.get("origin")
     if origin is not None:
-        if origin.rstrip("/") not in {o.rstrip("/") for o in settings.csrf_trusted_origins}:
+        if origin not in settings.csrf_trusted_origins:
             raise HTTPException(status_code=403, detail="Untrusted origin")
         return
     if request.headers.get("sec-fetch-site") == "cross-site":

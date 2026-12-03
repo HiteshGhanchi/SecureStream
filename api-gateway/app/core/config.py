@@ -1,7 +1,9 @@
 from typing import Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.core.origins import validate_origins
 
 
 class PlanLimit(BaseModel):
@@ -75,12 +77,18 @@ class Settings(BaseSettings):
     public_path_prefixes: list[str] = ["/api/media/share/", "/api/media/playback/"]
     playback_path_prefix: str = "/api/media/playback/"
     trusted_proxies: list[str] = []
-    # Browser origins allowed to call the API with credentials (the frontend).
+    # Browser origins allowed to call the API with credentials (the frontend). Each must be an exact
+    # origin (validated at start-up); an empty list means no browser access (API clients only).
     cors_allowed_origins: list[str] = []
 
     log_level: str = "INFO"
     # Port that serves Prometheus metrics (F11); unset means no metrics server. Never the app port.
     metrics_port: int | None = Field(default=None, ge=1, le=65535)
+
+    @field_validator("cors_allowed_origins")
+    @classmethod
+    def origins_are_exact(cls, origins: list[str]) -> list[str]:
+        return validate_origins(origins)
 
     @model_validator(mode="after")
     def default_plan_exists(self) -> Self:
