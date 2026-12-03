@@ -4,9 +4,9 @@ Secure, traceable video links for companies. Send a confidential video to anyone
 inside or outside your company: every viewer is identified, every view is measured,
 and a leaked copy can be traced back to the person who leaked it.
 
-> Status: early development (F0 to F11 done; F7b deferred). **Start with [`docs/ROADMAP.md`](docs/ROADMAP.md)**:
+> Status: early development (F0 to F12 done; F7b deferred). **Start with [`docs/ROADMAP.md`](docs/ROADMAP.md)**:
 > the product, the feature plan and its status, known bugs, and how we work.
-> Key technical decisions are in [`docs/adr/`](docs/adr/).
+> Key technical decisions are in [`docs/adr/`](docs/adr/). The threat model is in [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
 
 ## What's in this repo
 
@@ -36,6 +36,8 @@ make up         # build and start everything; waits until all services are healt
 make test       # unit tests, then integration tests against the compose databases
 make lint       # ruff + mypy (Python), eslint + tsc (TypeScript)
 make e2e        # browser tests of the whole product against the running stack (needs make up)
+make test-tenancy # the cross-tenant suites for auth and media-service (needs make up)
+make scan       # Trivy gates locally: lockfiles, Dockerfiles, app images (needs docker compose build)
 make obs-up     # optional: also start Prometheus and Grafana (see docs/OBSERVABILITY.md)
 make help       # every command
 ```
@@ -67,6 +69,11 @@ with Paddle. To use Paddle's sandbox instead, see [Billing in the auth README](a
 | 127.0.0.1:6379 | Redis (host only) |
 | 127.0.0.1:9092 | Kafka, host only (containers use `kafka:9094`) |
 | http://localhost:8333 | S3 API (dev key in `infra/seaweedfs/s3.json`; anonymous access is denied) |
+
+Published ports bind to `127.0.0.1`. To reach them from another machine or a VM, set `BIND_HOST` in
+`.env`. Publishing on all interfaces exposes the dev credentials (Keycloak `admin` / `admin`) to your
+network. HSTS is off in dev (`HSTS_SECONDS=0` in [`api-gateway/.env.example`](api-gateway/.env.example));
+it belongs at the TLS edge when the stack is deployed.
 
 Sample tenants (all passwords `TestPassword123!`, dev-only):
 

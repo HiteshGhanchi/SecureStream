@@ -4,7 +4,7 @@ This file is the single source of truth for what we are building, in what order,
 and how we work. Anyone who clones the repo (on any machine, human or tool) should
 be able to pick up the next feature from here without any other context.
 
-Last updated: 2026-12-03 (F0 to F11 done; F7b deferred).
+Last updated: 2026-12-03 (F0 to F12 done; F7b deferred).
 
 ---
 
@@ -87,8 +87,8 @@ Do them in this order; the "needs" column is the hard dependency.
 | F9 | Frontend (product UI) | F7, F8 | **Done** |
 | F10 | Billing with Paddle (sandbox) | F8, F9 | **Done** |
 | F11 | Observability | F5 | **Done** |
-| F12 | Security hardening | all | **Next** |
-| F13 | Production readiness (still local) | all | |
+| F12 | Security hardening | all | **Done** |
+| F13 | Production readiness (still local) | all | **Next** |
 
 ### F0. Repo foundation (done)
 Per-service lint, type check and tests; `/health` and `/ready` everywhere; compose
@@ -332,6 +332,68 @@ Security headers, strict CORS, input limits, dependency scanning in CI, non-root
 minimal images, `docs/THREAT_MODEL.md` (assets, trust boundaries, top threats,
 mitigations, out of scope, including: the watermark is a deterrent, DRM is out of
 scope). Re-run the cross-tenant suite.
+
+Done (details in [`docs/THREAT_MODEL.md`](THREAT_MODEL.md), decisions in [ADR 0012](adr/0012-dependency-scanning-and-image-hardening.md)).
+What was delivered:
+- **Dependencies patched.** PyJWT and certifi in the gateway; PyJWT, Authlib, joserfc, dnspython and
+  certifi in auth. The versions are at least two weeks old, under the project rule. cross-spawn in
+  media-service is not updated yet (see the follow-ups).
+- **Security headers.** The gateway sets one header set on every response, including errors and
+  preflights, and drops upstream copies. media-service's helmet matches it, without HSTS. The frontend
+  CSP gained `object-src 'none'` and `base-uri 'none'`, and the app sends COOP and CORP.
+  `style-src 'unsafe-inline'` stays until the Paddle overlay has been checked in a sandbox browser.
+- **CORS and CSRF origins** are validated at start-up: exact origins only. The gateway's CORS allows
+  only the methods and headers the app uses.
+- **Input limits.** Gateway: 431, 414, 413, 411 and 415 responses, and a 16 KiB h11 buffer. Auth: a
+  64 KiB body cap, and bounds on path and query parameters. media-service: a 64 KiB JSON limit, server
+  timeouts, and share lists capped at 500.
+- **Processor.** ffprobe and ffmpeg accept only local files and the mov and matroska demuxers. Caps on
+  dimensions, streams and frame rate. Downloads stop at the declared size. Container limits: 3 GiB of
+  memory and 256 pids.
+- **Images.** Pinned by version and digest, OS packages upgraded, package managers removed from the
+  runtime images, non-root users, read-only containers with `cap_drop: ALL` and `no-new-privileges`.
+  One SeaweedFS identity per service; the shared Admin identity is removed.
+- **Ports.** Published dev ports bind to `127.0.0.1` unless `BIND_HOST` is set.
+- **CI.** Actions are pinned by commit SHA and CI images by digest. `security.yml` runs Trivy 0.76.2
+  as a digest-pinned image (not `trivy-action`), with the gate and report in ADR 0012. A red run on
+  `main` is the notification. `make scan` runs the same gates locally.
+
+Bugs found and fixed:
+- **SSRF through a tenant's OIDC issuer.** A company admin could make auth fetch any URL, internal ones
+  included. IdP URLs (issuer, discovery and JWKS and token endpoints) now must be https to public
+  addresses, except operator-mapped rewrites (dev Keycloak). A refused URL answers 400 `idp_not_allowed`.
+- **Share-code attempt race.** 20 parallel wrong guesses got 12 through a limit of 5. An attempt is now
+  reserved atomically, so exactly 5 get through.
+- **Entitlements failed open.** A token without `ent` skipped the storage, minutes and link checks. Auth
+  now always issues `ent` (falling back to the free plan's limits and logging an error), and
+  media-service refuses a token without a valid `ent` (401 `invalid_token`).
+- **Wildcard CORS.** A `*` origin with credentials echoed back any origin. Origins are validated at start-up.
+- **Dev services on the LAN.** Keycloak, Mailpit, S3, the gateway and the app were published on all
+  interfaces.
+- **Unbounded inputs.** No body limit on auth or the gateway. User ids were unbounded against an int32
+  column. Callback parameters, share lists and company user lists had no limit.
+- **Fixable findings in the processor image.** FFmpeg 8.1.3 had one critical and 16 high findings. The
+  image now has none, apart from the excepted tar advisories.
+
+Tenancy suites (`make test-tenancy`): media-service's `tests/tenancy.int.test.ts` has 18 tests (10
+id-route cases, lists and usage, and a coverage test that fails when a new `:param` route has no case);
+auth's `tests/test_tenancy_integration.py` has 9. The e2e journey's step 8 calls nine routes through the
+gateway with Company B's token. Test totals after F12: auth 277, gateway 139, media-service integration
+115 (97 existing and 18 tenancy), video-processor 61, and e2e 3 of 3 against the hardened stack.
+
+Follow-ups, with dates:
+- cross-spawn in media-service (7.0.6, dev only) to a fixed 7.1.x on or after 2026-12-12. Its
+  exception expires 2026-12-19 and fails the security workflow then.
+- Trivy 0.77.0 (released 2026-12-01) on or after 2026-12-15.
+- The 18 node-tar exceptions expire 2027-03-01, or sooner if `@confluentinc/kafka-javascript` allows tar 8.
+- Grafana to 13.3.2, and Prometheus to its next patch release, on or after 2026-12-08 (ADR 0011).
+
+Deferred, not F12: HSTS and `upgrade-insecure-requests` (deploy, at the TLS edge; `HSTS_SECONDS` is 0 in
+dev); removing `style-src 'unsafe-inline'` after the Paddle check; DNS rebinding in the OIDC guard;
+authentication for Redis and Kafka; per-company storage keys; egress filtering; and the F13 items (no
+`--reload` or seed in the auth image, uvicorn workers and `--limit-concurrency`, secrets as files, a
+configurable processor memory limit). The full list is in
+[`docs/THREAT_MODEL.md`](THREAT_MODEL.md), section 7.
 
 ### F13. Production readiness (still local)
 Production Dockerfiles, compose `prod` profile, database backup script, seed script for
