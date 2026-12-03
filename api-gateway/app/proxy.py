@@ -49,8 +49,21 @@ GATEWAY_SET_REQUEST_HEADERS = {
     "x-request-id",
 }
 
-# The gateway answers with its own Date, sends no Server header, and owns CORS.
-DROPPED_RESPONSE_HEADERS = {"date", "server"}
+# The gateway answers with its own Date, sends no Server header, and owns CORS and the security
+# headers (app/headers.py sets them on every response).
+DROPPED_RESPONSE_HEADERS = {
+    "date",
+    "server",
+    "content-security-policy",
+    "x-frame-options",
+    "x-content-type-options",
+    "referrer-policy",
+    "cross-origin-resource-policy",
+    "cross-origin-opener-policy",
+    "strict-transport-security",
+    "x-xss-protection",
+    "x-powered-by",
+}
 
 
 def _connection_listed(headers: Headers) -> set[str]:

@@ -81,6 +81,11 @@ class Settings(BaseSettings):
     # origin (validated at start-up); an empty list means no browser access (API clients only).
     cors_allowed_origins: list[str] = []
 
+    # Strict-Transport-Security on every response, in seconds; 0 (the default) sends none. Turn it on
+    # only where the gateway is reached over https (the deploy round), as browsers ignore it over http.
+    hsts_seconds: int = Field(default=0, ge=0)
+    hsts_include_subdomains: bool = True
+
     log_level: str = "INFO"
     # Port that serves Prometheus metrics (F11); unset means no metrics server. Never the app port.
     metrics_port: int | None = Field(default=None, ge=1, le=65535)

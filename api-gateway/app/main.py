@@ -9,6 +9,7 @@ from starlette.responses import Response
 
 from app import metrics, security
 from app.core.config import settings
+from app.headers import SecurityHeadersMiddleware
 from app.observability import RequestContextMiddleware, configure_logging
 from app.proxy import build_client, error_response, forward_request
 from app.rate_limit import Limit, RateLimiter, anonymous_limits, identity_limits
@@ -65,8 +66,10 @@ app.add_middleware(
     expose_headers=["X-Request-Id", "Retry-After"],
     max_age=600,
 )
-# Outermost, so every response (including CORS and errors) carries the request id and is logged.
+# Every response (including CORS and errors) carries the request id and is logged.
 app.add_middleware(RequestContextMiddleware)
+# Outermost, so the request-context 500 gets the security headers too.
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 @app.get("/health", include_in_schema=False)
