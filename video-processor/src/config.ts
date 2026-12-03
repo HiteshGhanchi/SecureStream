@@ -32,6 +32,8 @@ const schema = z.object({
   MAX_ATTEMPTS: positiveInt.max(10).default(3),
   RETRY_BASE_DELAY_MS: z.coerce.number().int().min(0).default(2000),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+  // Port for /metrics, /health and /ready (F11); unset means no server.
+  METRICS_PORT: z.coerce.number().int().min(1).max(65535).optional(),
 })
 
 export type Config = z.infer<typeof schema>

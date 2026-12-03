@@ -2,17 +2,20 @@
 // result. Never touches a database (ADR 0004).
 import 'dotenv/config'
 import { loadConfig } from './config'
-import { envelope, uploadedEvent } from './events'
-import { handleUploaded } from './job'
+import { handleMessage } from './consume'
 import { createConsumer, createKafka, createPublisher } from './kafka'
 import { createLogger } from './log'
 import { AbortedError, probe, transcode, type ProbeResult } from './media'
+import { startMetricsServer } from './metrics'
 import { createS3Storage } from './storage'
 
 // Fails fast, naming every missing variable, before connecting to anything.
 const config = loadConfig()
 const log = createLogger(config.LOG_LEVEL)
 const stop = new AbortController()
+// /ready on the metrics port: true once the consumer is subscribed and running.
+let ready = false
+const metricsServer = config.METRICS_PORT ? startMetricsServer(config.METRICS_PORT, () => ready) : undefined
 
 async function main(): Promise<void> {
   const kafka = createKafka(config)
@@ -45,30 +48,15 @@ async function main(): Promise<void> {
   await consumer.subscribe({ topics: ['video.uploaded'] })
   await consumer.run({
     eachMessage: async ({ message }) => {
-      const raw = message.value?.toString('utf8') ?? ''
-      let parsed
-      try {
-        parsed = uploadedEvent.parse(JSON.parse(raw))
-      } catch (err) {
-        // The same bytes will never parse: dead-letter them once instead of retrying forever.
-        log.error('malformed video.uploaded event', { error: err })
-        await publisher.publish({
-          topic: 'video.dlq',
-          key: message.key?.toString() ?? 'unknown',
-          event: envelope('video.dlq', 0, { original: raw.slice(0, 10_000), reason: 'malformed_event' }),
-        })
-        return
-      }
-      log.info('processing video', { video_id: parsed.data.video_id, company_id: parsed.company_id, event_id: parsed.id })
-      // Throws only when shutting down: the offset is then not committed and the event is
-      // delivered again to the next worker, which resumes thanks to idempotent output.
-      const outcome = await handleUploaded(parsed, deps, stop.signal)
-      log.info('video done', { video_id: parsed.data.video_id, outcome })
+      await handleMessage(message, deps, stop.signal)
     },
   })
+  ready = true
   log.info('video processor started', { group_id: config.KAFKA_GROUP_ID })
 
   await new Promise<void>((resolve) => stop.signal.addEventListener('abort', () => resolve(), { once: true }))
+  ready = false
+  metricsServer?.close()
   await consumer.disconnect().catch((err) => log.warn('consumer disconnect failed', { error: err }))
   await publisher.disconnect().catch((err) => log.warn('producer disconnect failed', { error: err }))
   log.info('video processor stopped')

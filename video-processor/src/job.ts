@@ -6,6 +6,7 @@ import path from 'node:path'
 import type { Config } from './config'
 import { envelope, type Publish, type UploadedEvent } from './events'
 import type { Logger } from './log'
+import { failures, inProgress, jobs, realtimeFactor, retries, timed } from './metrics'
 import { AbortedError, MASTER_PLAYLIST, parseMasterPlaylist, PermanentError, ProcessError, type ProbeResult, type Variant } from './media'
 import type { Manifest, ProcessorStorage, Rendition } from './storage'
 
@@ -71,11 +72,12 @@ async function processOnce(event: UploadedEvent, deps: JobDeps, signal: AbortSig
     const output = path.join(workDir, 'hls')
     await mkdir(output)
 
-    await deps.storage.download(rawKey, input)
-    const probed = await deps.media.probe(input, signal)
+    await timed('download', () => deps.storage.download(rawKey, input))
+    const probed = await timed('probe', () => deps.media.probe(input, signal))
     const started = Date.now()
-    const variants = await deps.media.transcode(input, output, probed, signal)
+    const variants = await timed('transcode', () => deps.media.transcode(input, output, probed, signal))
     const elapsed = Date.now() - started
+    realtimeFactor.observe(elapsed / 1000 / probed.durationSeconds)
     deps.log.info('transcoded', {
       video_id: videoId,
       duration_seconds: probed.durationSeconds,
@@ -85,7 +87,7 @@ async function processOnce(event: UploadedEvent, deps: JobDeps, signal: AbortSig
       ms_per_video_minute: Math.round(elapsed / (probed.durationSeconds / 60)),
     })
     const manifest = await buildManifest(output, variants, probed.durationSeconds)
-    return await deps.storage.uploadRendition(output, hlsPrefix, manifest)
+    return await timed('upload', () => deps.storage.uploadRendition(output, hlsPrefix, manifest))
   } finally {
     // Every path, including errors and shutdown: nothing is left on the worker's disk.
     await rm(workDir, { recursive: true, force: true })
@@ -97,10 +99,36 @@ function describe(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-export async function handleUploaded(event: UploadedEvent, deps: JobDeps, signal: AbortSignal): Promise<JobOutcome> {
+/**
+ * Process one event. `requestId` (from the event's `request-id` header) is copied onto every event
+ * published for it, so one id follows the upload from the HTTP call to the result (F11).
+ */
+export async function handleUploaded(
+  event: UploadedEvent,
+  deps: JobDeps,
+  signal: AbortSignal,
+  requestId: string | null = null,
+): Promise<JobOutcome> {
+  inProgress.inc()
+  try {
+    const outcome = await runAttempts(event, deps, signal, requestId)
+    jobs.inc({ outcome })
+    return outcome
+  } finally {
+    inProgress.dec()
+  }
+}
+
+async function runAttempts(
+  event: UploadedEvent,
+  deps: JobDeps,
+  signal: AbortSignal,
+  requestId: string | null,
+): Promise<JobOutcome> {
   const { video_id: videoId } = event.data
   const company = event.company_id
-  const send = (type: string, data: object) => deps.publish({ topic: type, key: videoId, event: envelope(type, company, data) })
+  const send = (type: string, data: object) =>
+    deps.publish({ topic: type, key: videoId, event: envelope(type, company, data), requestId })
   const max = deps.config.MAX_ATTEMPTS
 
   for (let attempt = 1; ; attempt++) {
@@ -125,6 +153,7 @@ export async function handleUploaded(event: UploadedEvent, deps: JobDeps, signal
       if (err instanceof PermanentError) {
         deps.log.warn('video cannot be processed', { video_id: videoId, code: err.code, reason: err.message })
         await send('video.failed', { video_id: videoId, code: err.code, reason: err.message })
+        failures.inc({ code: err.code })
         return 'failed'
       }
       const error = describe(err)
@@ -136,9 +165,11 @@ export async function handleUploaded(event: UploadedEvent, deps: JobDeps, signal
           reason: `Processing failed after ${attempt} attempts`,
         })
         await send('video.dlq', { original: event, reason: 'retries_exhausted', error, attempts: attempt })
+        failures.inc({ code: 'processing_error' })
         return 'dead_lettered'
       }
       const delay = backoffMs(attempt, deps.config.RETRY_BASE_DELAY_MS)
+      retries.inc()
       deps.log.warn('attempt failed, retrying', { video_id: videoId, attempt, retry_in_ms: delay, error })
       await sleep(delay, signal)
     }

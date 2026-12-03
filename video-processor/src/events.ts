@@ -39,6 +39,8 @@ export interface OutgoingEvent {
   topic: string
   key: string
   event: Envelope
+  /** Copied from the triggering event's `request-id` header onto this one (F11). */
+  requestId?: string | null
 }
 
 export type Publish = (event: OutgoingEvent) => Promise<void>

@@ -4,7 +4,10 @@ import path from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { OutgoingEvent, UploadedEvent } from '../src/events'
 import { backoffMs, handleUploaded, type JobDeps } from '../src/job'
-import { silentLogger } from '../src/log'
+import { handleMessage } from '../src/consume'
+import { requestIdFrom, toKafkaMessage } from '../src/headers'
+import { createLogger, silentLogger } from '../src/log'
+import { registry, startMetricsServer } from '../src/metrics'
 import { AbortedError, PermanentError, ProcessError, selectVariants, type ProbeResult } from '../src/media'
 import { listFiles, renditionFromManifest, type Manifest, type ProcessorStorage, type Rendition } from '../src/storage'
 
@@ -204,6 +207,124 @@ describe('helpers', () => {
       expect(backoffMs(1, 1000)).toBeLessThanOrEqual(1000)
       expect(backoffMs(3, 1000)).toBeGreaterThanOrEqual(2000)
       expect(backoffMs(3, 1000)).toBeLessThanOrEqual(4000)
+    }
+  })
+})
+
+// --- F11: request ids and metrics ---
+
+describe('request ids', () => {
+  const message = (headers: Record<string, unknown> = {}, value = JSON.stringify(EVENT)) => ({
+    key: Buffer.from(VIDEO),
+    value: Buffer.from(value),
+    headers,
+  })
+
+  it('copies the request-id header onto every event published for the message', async () => {
+    expect(await handleMessage(message({ 'request-id': Buffer.from('r-1') }), deps(), signal())).toBe('ready')
+    expect(types()).toEqual(['video.processing', 'video.ready'])
+    expect(published.every((p) => p.requestId === 'r-1')).toBe(true)
+    expect(toKafkaMessage(published[1]!).headers).toMatchObject({ 'request-id': 'r-1', 'event-type': 'video.ready' })
+  })
+
+  it('works without the header (events from before F11) and drops an invalid one', async () => {
+    await handleMessage(message(), deps(), signal())
+    await handleMessage(message({ 'request-id': 'bad id with spaces' }), deps(), signal())
+    expect(published.every((p) => p.requestId === null)).toBe(true)
+    expect(toKafkaMessage(published[0]!).headers).not.toHaveProperty('request-id')
+  })
+
+  it('dead-letters a malformed message with its request id', async () => {
+    expect(await handleMessage(message({ 'request-id': 'r-2' }, 'not json'), deps(), signal())).toBe('malformed')
+    expect(published).toHaveLength(1)
+    expect(published[0]).toMatchObject({ topic: 'video.dlq', requestId: 'r-2' })
+  })
+
+  it('logs every line of the job with the request, video and event ids', async () => {
+    const lines: Record<string, unknown>[] = []
+    const log = createLogger('info', (line) => lines.push(JSON.parse(line)))
+    await handleMessage(message({ 'request-id': 'r-3' }), deps({ log }), signal())
+    expect(lines.length).toBeGreaterThanOrEqual(3)
+    for (const line of lines) {
+      expect(line).toMatchObject({ service: 'video-processor', request_id: 'r-3', video_id: VIDEO, event_id: EVENT.id })
+    }
+  })
+
+  it('reads the header as a Buffer, a string or an array', () => {
+    expect(requestIdFrom({ 'request-id': Buffer.from('a.b:c-1') })).toBe('a.b:c-1')
+    expect(requestIdFrom({ 'request-id': 'x' })).toBe('x')
+    expect(requestIdFrom({ 'request-id': [Buffer.from('y')] })).toBe('y')
+    expect(requestIdFrom({})).toBeNull()
+    expect(requestIdFrom(undefined)).toBeNull()
+  })
+})
+
+describe('metrics', () => {
+  const value = async (name: string, labels: Record<string, string> = {}) => {
+    const metric = (await registry.getMetricsAsJSON()).find((m) => m.name === name)
+    const sample = metric?.values.find(
+      (v) =>
+        (v as { metricName?: string }).metricName === undefined &&
+        Object.entries(labels).every(([k, l]) => (v.labels as Record<string, unknown>)[k] === l),
+    )
+    return sample?.value ?? 0
+  }
+  const count = async (name: string, labels: Record<string, string>) => {
+    const metric = (await registry.getMetricsAsJSON()).find((m) => m.name === name)
+    const sample = metric?.values.find(
+      (v) =>
+        (v as { metricName?: string }).metricName === `${name}_count` &&
+        Object.entries(labels).every(([k, l]) => (v.labels as Record<string, unknown>)[k] === l),
+    )
+    return sample?.value ?? 0
+  }
+
+  it('counts outcomes, failure codes, retries and stage timings', async () => {
+    const ready = await value('securestream_transcode_jobs_total', { outcome: 'ready' })
+    const transcodes = await count('securestream_transcode_stage_seconds', { stage: 'transcode' })
+    await handleUploaded(EVENT, deps(), signal())
+    expect(await value('securestream_transcode_jobs_total', { outcome: 'ready' })).toBe(ready + 1)
+    expect(await count('securestream_transcode_stage_seconds', { stage: 'transcode' })).toBe(transcodes + 1)
+
+    const invalid = await value('securestream_transcode_failures_total', { code: 'invalid_media' })
+    probeResult = new PermanentError('invalid_media', 'no video')
+    storage.rendition = null
+    await handleUploaded(EVENT, deps(), signal())
+    expect(await value('securestream_transcode_failures_total', { code: 'invalid_media' })).toBe(invalid + 1)
+
+    const retried = await value('securestream_transcode_retries_total')
+    probeResult = { durationSeconds: 12.5, width: 1920, height: 1080, hasAudio: true }
+    storage.rendition = null
+    transcodeErrors = [new Error('flaky')]
+    await handleUploaded(EVENT, deps(), signal())
+    expect(await value('securestream_transcode_retries_total')).toBe(retried + 1)
+    expect(await value('securestream_transcode_in_progress')).toBe(0)
+  })
+
+  it('serves /metrics, /health and /ready on its own port', async () => {
+    let ready = false
+    const server = startMetricsServer(0, () => ready)
+    await new Promise((resolve) => server.once('listening', resolve))
+    const { port } = server.address() as { port: number }
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/metrics`)
+      expect(res.status).toBe(200)
+      expect(await res.text()).toContain('securestream_transcode_jobs_total')
+      expect((await fetch(`http://127.0.0.1:${port}/health`)).status).toBe(200)
+      expect((await fetch(`http://127.0.0.1:${port}/ready`)).status).toBe(503)
+      ready = true
+      expect((await fetch(`http://127.0.0.1:${port}/ready`)).status).toBe(200)
+    } finally {
+      server.close()
+    }
+  })
+
+  it('has no identifying labels', async () => {
+    const forbidden = ['company_id', 'user_id', 'video_id', 'request_id', 'email', 'path', 'error']
+    for (const metric of await registry.getMetricsAsJSON()) {
+      for (const v of metric.values) {
+        expect(Object.keys(v.labels ?? {}).filter((n) => forbidden.includes(n)), metric.name).toEqual([])
+      }
     }
   })
 })

@@ -2,6 +2,7 @@
 import confluent from '@confluentinc/kafka-javascript'
 import type { Config } from './config'
 import type { Publish } from './events'
+import { toKafkaMessage } from './headers'
 
 const { Kafka, logLevel } = confluent.KafkaJS
 
@@ -15,17 +16,8 @@ export async function createPublisher(kafka: KafkaClient): Promise<{ publish: Pu
   const producer = kafka.producer({ kafkaJS: { idempotent: true, acks: -1 } })
   await producer.connect()
   return {
-    publish: async ({ topic, key, event }) => {
-      await producer.send({
-        topic,
-        messages: [
-          {
-            key,
-            value: JSON.stringify(event),
-            headers: { 'event-id': event.id, 'event-type': event.type, 'event-version': String(event.version) },
-          },
-        ],
-      })
+    publish: async (outgoing) => {
+      await producer.send({ topic: outgoing.topic, messages: [toKafkaMessage(outgoing)] })
     },
     disconnect: () => producer.disconnect(),
   }

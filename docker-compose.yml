@@ -355,6 +355,14 @@ services:
       AWS_SECRET_ACCESS_KEY: dev-only-secret-key-do-not-use-in-prod
       S3_RAW_BUCKET: securestream-raw
       S3_HLS_BUCKET: securestream-media
+      # Metrics, /health and /ready (F11), inside the compose network only.
+      METRICS_PORT: "9464"
+    expose:
+      - "9464"
+    healthcheck:
+      <<: *healthcheck-defaults
+      start_period: 30s
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9464/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
     # On SIGTERM the current job is cancelled and its event redelivered; allow time to clean up.
     stop_grace_period: 30s
     depends_on:

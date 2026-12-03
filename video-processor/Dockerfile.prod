@@ -24,4 +24,6 @@ COPY --from=build /app/dist ./dist
 # subdirectory and removes it when done.
 RUN mkdir -p /app/temp && chown node:node /app/temp
 USER node
+# Metrics, /health and /ready when METRICS_PORT is set (compose uses 9464).
+EXPOSE 9464
 CMD ["node", "dist/index.js"]
