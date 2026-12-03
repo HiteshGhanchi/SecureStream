@@ -8,7 +8,8 @@ through a checkout auth itself opened, so an event can never move another compan
 """
 
 import logging
-from datetime import UTC, datetime
+import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pydantic import ValidationError
@@ -226,3 +227,191 @@ async def apply_webhook(db: AsyncSession, envelope: WebhookEnvelope, payload: di
     await db.flush()
     logger.info("Webhook %s %s: %s (company %s)", envelope.event_id, envelope.event_type, outcome, company_id)
     return outcome
+
+
+# --- Actions requested by the company (admins). They ask the provider; the effect arrives as a
+# webhook. ---
+
+PAID_PLANS = ("pro", "business")
+# A checkout started this recently is reused instead of opening a second one (double clicks,
+# a second tab), so one company cannot end up with two subscriptions by accident.
+CHECKOUT_REUSE_MINUTES = 30
+
+
+class BillingError(Exception):
+    """A billing request that breaks a rule. `status` is the HTTP status to answer with."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
+async def live_subscriptions(db: AsyncSession, company_id: int) -> list[BillingSubscription]:
+    """Subscriptions that are not canceled (paused ones included: they can be resumed)."""
+    rows = await db.scalars(
+        select(BillingSubscription)
+        .where(BillingSubscription.company_id == company_id, BillingSubscription.status != "canceled")
+        .order_by(BillingSubscription.created_at.desc())
+    )
+    return list(rows)
+
+
+async def current_subscription(db: AsyncSession, company_id: int) -> BillingSubscription | None:
+    subs = await live_subscriptions(db, company_id)
+    if not subs:
+        return None
+    ranks = {p.id: p.rank for p in await db.scalars(select(Plan))}
+    return max(subs, key=lambda s: (s.status in ENTITLED_STATUSES, ranks.get(s.plan_id, 0)))
+
+
+def _iso(moment: datetime | None) -> str | None:
+    return moment.isoformat() if moment else None
+
+
+def subscription_view(sub: BillingSubscription) -> dict[str, Any]:
+    return {
+        "plan": sub.plan_id,
+        "status": sub.status,
+        "currency_code": sub.currency_code,
+        "current_period_starts_at": _iso(sub.current_period_starts_at),
+        "current_period_ends_at": _iso(sub.current_period_ends_at),
+        "next_billed_at": _iso(sub.next_billed_at),
+        "scheduled_change": (
+            {"action": sub.scheduled_change_action, "effective_at": _iso(sub.scheduled_change_at)}
+            if sub.scheduled_change_action
+            else None
+        ),
+    }
+
+
+def _require_paid_plan(plan: str) -> None:
+    if plan not in PAID_PLANS:
+        raise BillingError(400, "invalid_plan", "Choose the Pro or Business plan")
+
+
+async def _customer_id(db: AsyncSession, company_id: int) -> str | None:
+    return await db.scalar(
+        select(BillingCustomer.provider_customer_id).where(BillingCustomer.company_id == company_id)
+    )
+
+
+async def create_checkout(
+    db: AsyncSession, provider: Any, price_id: str, company: Company, user_id: int, plan: str
+) -> BillingCheckout:
+    _require_paid_plan(plan)
+    if await live_subscriptions(db, company.id):
+        raise BillingError(
+            409, "already_subscribed", "You already have a subscription; change its plan instead"
+        )
+    since = datetime.now(UTC) - timedelta(minutes=CHECKOUT_REUSE_MINUTES)
+    recent = await db.scalar(
+        select(BillingCheckout).where(
+            BillingCheckout.company_id == company.id,
+            BillingCheckout.plan_id == plan,
+            BillingCheckout.status == "open",
+            BillingCheckout.provider_transaction_id.is_not(None),
+            BillingCheckout.created_at >= since,
+        )
+    )
+    if recent is not None:
+        return recent
+    checkout = BillingCheckout(
+        id=str(uuid.uuid4()), company_id=company.id, created_by=user_id, plan_id=plan, provider=provider.name
+    )
+    db.add(checkout)
+    await db.flush()
+    session = await provider.create_checkout(
+        company_id=company.id,
+        checkout_id=checkout.id,
+        price_id=price_id,
+        customer_id=await _customer_id(db, company.id),
+    )
+    checkout.provider_transaction_id = session.transaction_id
+    await db.flush()
+    return checkout
+
+
+async def _changeable(db: AsyncSession, company_id: int) -> BillingSubscription:
+    sub = await current_subscription(db, company_id)
+    if sub is None:
+        raise BillingError(404, "no_subscription", "There is no subscription to change")
+    if sub.status == "past_due":
+        raise BillingError(409, "past_due", "Update the payment method before changing the plan")
+    return sub
+
+
+async def change_plan(db: AsyncSession, provider: Any, price_id: str, company_id: int, plan: str) -> None:
+    sub = await _changeable(db, company_id)
+    if plan == "free":
+        await provider.cancel(sub)
+        return
+    _require_paid_plan(plan)
+    if sub.scheduled_change_action:
+        raise BillingError(409, "scheduled_change", "Keep your plan first: a cancellation is scheduled")
+    if sub.plan_id == plan:
+        raise BillingError(409, "same_plan", "You are already on this plan")
+    await provider.change_plan(sub, price_id)
+
+
+async def preview_change(db: AsyncSession, provider: Any, price_id: str, company_id: int, plan: str) -> Any:
+    _require_paid_plan(plan)
+    return await provider.preview_change(await _changeable(db, company_id), price_id)
+
+
+async def cancel(db: AsyncSession, provider: Any, company_id: int) -> None:
+    sub = await _changeable(db, company_id)
+    if sub.scheduled_change_action == "cancel":
+        return
+    await provider.cancel(sub)
+
+
+async def keep(db: AsyncSession, provider: Any, company_id: int) -> None:
+    sub = await current_subscription(db, company_id)
+    if sub is None or not sub.scheduled_change_action:
+        raise BillingError(409, "nothing_scheduled", "No change is scheduled")
+    await provider.remove_scheduled_change(sub)
+
+
+async def list_invoices(db: AsyncSession, company_id: int) -> list[BillingTransaction]:
+    rows = await db.scalars(
+        select(BillingTransaction)
+        .where(BillingTransaction.company_id == company_id)
+        .order_by(BillingTransaction.billed_at.desc().nulls_last(), BillingTransaction.id.desc())
+        .limit(100)
+    )
+    return list(rows)
+
+
+async def invoice_pdf(db: AsyncSession, provider: Any, company_id: int, transaction_id: str) -> str | None:
+    row = await db.scalar(
+        select(BillingTransaction.id).where(
+            BillingTransaction.company_id == company_id,
+            BillingTransaction.provider_transaction_id == transaction_id,
+        )
+    )
+    if row is None:
+        raise BillingError(404, "not_found", "Invoice not found")
+    url: str | None = await provider.invoice_pdf_url(transaction_id)
+    return url
+
+
+async def portal(db: AsyncSession, provider: Any, company_id: int) -> Any:
+    customer = await _customer_id(db, company_id)
+    if customer is None:
+        raise BillingError(404, "no_customer", "There is no billing account yet")
+    subs = [s.provider_subscription_id for s in await live_subscriptions(db, company_id)]
+    return await provider.portal_links(customer, subs)
+
+
+def invoice_view(row: BillingTransaction) -> dict[str, Any]:
+    return {
+        "id": row.provider_transaction_id,
+        "invoice_number": row.invoice_number,
+        "status": row.status,
+        "currency_code": row.currency_code,
+        "subtotal": row.subtotal,
+        "tax": row.tax,
+        "total": row.total,
+        "billed_at": _iso(row.billed_at),
+    }
