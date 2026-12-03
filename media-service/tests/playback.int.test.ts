@@ -319,6 +319,20 @@ describe('recipient flow', () => {
     expect(blocked.body.code).toBe('too_many_attempts')
   })
 
+  it('parallel wrong guesses cannot get past the attempt limit', async () => {
+    const video = await readyVideo()
+    const slug = slugOf((await share(video.id)).body.shares[0].url)
+    await request(app).post(`/api/media/share/${slug}/code`)
+    const right = mailer.codeFor(RECIPIENT)!
+    const guesses = Array.from({ length: 20 }, (_, i) => String((Number(right) + 1 + i) % 1_000_000).padStart(6, '0'))
+    const results = await Promise.all(guesses.map((code) => request(app).post(`/api/media/share/${slug}/verify`).send({ code })))
+    expect(results.filter((r) => r.status === 400)).toHaveLength(5)
+    expect(results.filter((r) => r.status === 429)).toHaveLength(15)
+    const row = await db.shareCode.findFirstOrThrow({ where: { link: { slug } } })
+    expect(row.attempts).toBe(5)
+    expect((await request(app).post(`/api/media/share/${slug}/verify`).send({ code: right })).status).toBe(429)
+  })
+
   it('limits how often codes are sent', async () => {
     const video = await readyVideo()
     const slug = slugOf((await share(video.id)).body.shares[0].url)

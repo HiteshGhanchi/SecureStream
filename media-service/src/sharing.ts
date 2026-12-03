@@ -326,11 +326,17 @@ export function recipientRoutes(deps: SharingDeps): Router {
       orderBy: { createdAt: 'desc' },
     })
     if (!current) throw new HttpError(400, 'code_expired', 'The code has expired; ask for a new one')
-    if (current.attempts >= config.SHARE_CODE_MAX_ATTEMPTS) {
+    // Reserve an attempt before comparing, in one statement: parallel guesses cannot all pass a
+    // check made before any of them is counted.
+    const reserved = await db.$queryRaw<{ attempts: number }[]>`
+      UPDATE share_codes SET attempts = attempts + 1
+      WHERE id = ${current.id}::uuid AND consumed_at IS NULL AND attempts < ${config.SHARE_CODE_MAX_ATTEMPTS}
+      RETURNING attempts`
+    const attempts = reserved[0]?.attempts
+    if (attempts === undefined) {
       throw new HttpError(429, 'too_many_attempts', 'Too many wrong codes; ask for a new one')
     }
     if (!tokens.codeMatches(link.id, code, current.codeHash)) {
-      const { attempts } = await db.shareCode.update({ where: { id: current.id }, data: { attempts: { increment: 1 } } })
       throw new HttpError(400, 'invalid_code', 'That code is not right', {
         attempts_left: Math.max(0, config.SHARE_CODE_MAX_ATTEMPTS - attempts),
       })
