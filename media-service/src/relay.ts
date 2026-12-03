@@ -2,6 +2,7 @@
 import type { Logger } from 'pino'
 import type { Db } from './db.js'
 import { envelopeFromOutbox } from './events.js'
+import { outboxPublished, relayFailures } from './pipeline-metrics.js'
 
 /** Video events go to the topic named by their type; every playback event to playback.events. */
 export const topicFor = (type: string) => (type.startsWith('playback.') ? 'playback.events' : type)
@@ -44,10 +45,17 @@ export async function relayBatch(db: Db, publisher: Publisher, batchSize: number
           topic: topicFor(row.type),
           key: row.key,
           value: JSON.stringify(envelopeFromOutbox(row)),
-          headers: { 'event-id': row.id, 'event-type': row.type, 'event-version': String(row.version) },
+          headers: {
+            'event-id': row.id,
+            'event-type': row.type,
+            'event-version': String(row.version),
+            // The request that caused the event, so the processor's logs carry it too (F11).
+            ...(row.requestId ? { 'request-id': row.requestId } : {}),
+          },
         })),
       )
       await tx.outboxEvent.updateMany({ where: { id: { in: ids } }, data: { publishedAt: new Date() } })
+      for (const row of rows) outboxPublished.inc({ type: row.type })
       return rows.length
     },
     // Publishing waits for the broker's acknowledgement; allow for a slow broker.
@@ -96,6 +104,7 @@ export async function runRelay({ db, publisher, batchSize, pollIntervalMs, signa
       if (published < batchSize) await sleep(pollIntervalMs, signal)
     } catch (err) {
       failures += 1
+      relayFailures.inc()
       const delay = Math.min(30_000, pollIntervalMs * 2 ** failures)
       log.error({ err, failures, retry_in_ms: delay }, 'outbox relay failed')
       await sleep(delay, signal)

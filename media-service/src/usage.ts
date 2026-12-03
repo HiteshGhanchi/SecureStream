@@ -7,6 +7,7 @@ import { identityOf, type Entitlements, type Identity } from './auth.js'
 import type { Config } from './config.js'
 import { HttpError } from './errors.js'
 import type { Db } from './db.js'
+import { planLimitRefusals } from './metrics.js'
 import type { Prisma } from './generated/prisma/client.js'
 
 type Tx = Prisma.TransactionClient
@@ -76,6 +77,7 @@ export function planLimitError(
     transcode_minutes: 'Your plan’s processing minutes for this month are used up',
     active_links: 'This would go over your plan’s number of active share links',
   }
+  planLimitRefusals.inc({ limit })
   return new HttpError(403, 'plan_limit_reached', messages[limit], { limit, used, max, plan: identity.plan, ...extra })
 }
 

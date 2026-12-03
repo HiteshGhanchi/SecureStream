@@ -291,9 +291,12 @@ services:
       PUBLIC_API_BASE_URL: http://localhost:8001
       PUBLIC_APP_URL: ${FRONTEND_URL:-http://localhost:5173}
       SMTP_URL: smtp://mailpit:1025
-    # Not published: reached only through the gateway (/api/media/*).
+      # Prometheus metrics on their own port, inside the compose network only (F11).
+      METRICS_PORT: "9464"
+    # Not published: reached only through the gateway (/api/media/*). 9464 serves metrics.
     expose:
       - "8002"
+      - "9464"
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8002/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
@@ -323,6 +326,14 @@ services:
       S3_RAW_BUCKET: securestream-raw
       S3_HLS_BUCKET: securestream-media
       PLAYBACK_TOKEN_SECRET: ${PLAYBACK_TOKEN_SECRET:-dev-only-playback-secret-do-not-use-in-prod}
+      # Metrics, /health and /ready (F11), inside the compose network only.
+      METRICS_PORT: "9464"
+    expose:
+      - "9464"
+    healthcheck:
+      <<: *healthcheck-defaults
+      start_period: 30s
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9464/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
     depends_on:
       media-migrate:
         condition: service_completed_successfully

@@ -4,6 +4,7 @@
 import type { Logger } from 'pino'
 import type { Db } from './db.js'
 import type { ProcessorEvent } from './events.js'
+import { processorEvents, videoReadySeconds } from './pipeline-metrics.js'
 import { Prisma, type VideoStatus } from './generated/prisma/client.js'
 import { hlsPrefixFor, rawKeyFor, type Storage } from './storage.js'
 
@@ -11,10 +12,19 @@ export type Outcome = 'applied' | 'duplicate' | 'stale' | 'orphan' | 'rejected'
 
 const ACTIVE: VideoStatus[] = ['uploaded', 'processing']
 
-export async function applyProcessorEvent(db: Db, storage: Storage, event: ProcessorEvent, log: Logger): Promise<Outcome> {
+export async function applyProcessorEvent(
+  db: Db,
+  storage: Storage,
+  event: ProcessorEvent,
+  parentLog: Logger,
+  requestId: string | null = null,
+): Promise<Outcome> {
   const companyId = event.company_id
   const videoId = event.data.video_id
   const where = { id: videoId, companyId }
+  // Every line about this event carries the request that started the work (F11).
+  const log = parentLog.child({ request_id: requestId ?? undefined, video_id: videoId, event_id: event.id })
+  let uploadedAt: Date | null = null
 
   if (event.type === 'video.ready') {
     // Every key must live under the video's own prefix; anything else would let one event point
@@ -23,7 +33,8 @@ export async function applyProcessorEvent(db: Db, storage: Storage, event: Proce
     const keys = [event.data.hls_playlist_key, event.data.poster_key, event.data.thumbnail_key]
     const outside = keys.filter((key): key is string => key !== undefined && !key.startsWith(prefix))
     if (outside.length > 0) {
-      log.error({ event_id: event.id, video_id: videoId, keys: outside }, 'storage key outside the video prefix')
+      log.error({ keys: outside }, 'storage key outside the video prefix')
+      processorEvents.inc({ type: event.type, outcome: 'rejected' })
       return 'rejected'
     }
   }
@@ -34,7 +45,7 @@ export async function applyProcessorEvent(db: Db, storage: Storage, event: Proce
       ON CONFLICT (event_id) DO NOTHING`
     if (inserted === 0) return 'duplicate'
 
-    const video = await tx.video.findFirst({ where, select: { id: true } })
+    const video = await tx.video.findFirst({ where, select: { id: true, uploadedAt: true } })
     if (!video) {
       // Deleted while processing: remove what the processor just wrote. Inside the transaction,
       // so if storage fails the event is not marked processed and is retried.
@@ -63,6 +74,7 @@ export async function applyProcessorEvent(db: Db, storage: Storage, event: Proce
           },
         }))
         if (count === 1) {
+          uploadedAt = video.uploadedAt
           // Processing minutes for the plan's monthly limit (ADR 0010). Once per video: this runs
           // in the same transaction as the processed_events insert. Failed videos are not counted.
           const seconds = Math.max(0, Math.round(event.data.duration_seconds))
@@ -83,6 +95,8 @@ export async function applyProcessorEvent(db: Db, storage: Storage, event: Proce
     return count === 1 ? 'applied' : 'stale'
   })
 
-  log.info({ event_id: event.id, type: event.type, video_id: videoId, company_id: companyId, outcome }, 'processor event')
+  processorEvents.inc({ type: event.type, outcome })
+  if (uploadedAt !== null) videoReadySeconds.observe(Math.max(0, (Date.now() - (uploadedAt as Date).getTime()) / 1000))
+  log.info({ type: event.type, company_id: companyId, outcome }, 'processor event')
   return outcome
 }

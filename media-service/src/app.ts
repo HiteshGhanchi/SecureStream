@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import express from 'express'
 import helmet from 'helmet'
+import type { Logger } from 'pino'
 import { pinoHttp } from 'pino-http'
 import { requireAuth, type Verifier } from './auth.js'
 import type { Config } from './config.js'
 import type { Db } from './db.js'
 import { errorHandler, notFoundHandler } from './errors.js'
+import { createLogger } from './log.js'
 import type { Mailer } from './mailer.js'
+import { httpMetrics, markMount } from './metrics.js'
 import { playbackRoutes } from './playback.js'
 import { recipientRoutes, sharingRoutes } from './sharing.js'
 import type { Storage } from './storage.js'
@@ -21,28 +24,33 @@ export interface AppDeps {
   verify: Verifier
   tokens: Tokens
   mailer: Mailer
+  /** Defaults to JSON lines on stdout (log.ts); tests pass their own. */
+  logger?: Logger
 }
 
 // Same rule as the gateway: keep a sane incoming request id, otherwise make one.
 const VALID_REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/
 
-export function createApp({ config, db, storage, verify, tokens, mailer }: AppDeps): express.Express {
+export function createApp({ config, db, storage, verify, tokens, mailer, logger }: AppDeps): express.Express {
   const app = express()
 
   app.disable('x-powered-by')
   app.use(helmet())
+  app.use(httpMetrics())
   app.use(
     pinoHttp({
-      level: config.LOG_LEVEL,
+      logger: logger ?? createLogger('media-service', config.LOG_LEVEL),
       genReqId: (req, res) => {
         const incoming = req.headers['x-request-id']
         const id = typeof incoming === 'string' && VALID_REQUEST_ID.test(incoming) ? incoming : randomUUID()
         res.setHeader('X-Request-Id', id)
         return id
       },
+      // request_id on every line of the request, as in the other services' logs.
       customProps: (req) => {
         const identity = (req as express.Request).identity
-        return identity ? { company_id: identity.companyId, user_id: identity.userId } : {}
+        const ids = { request_id: req.id }
+        return identity ? { ...ids, company_id: identity.companyId, user_id: identity.userId } : ids
       },
       // Never log tokens or cookies.
       redact: ['req.headers.authorization', 'req.headers.cookie'],
@@ -77,11 +85,13 @@ export function createApp({ config, db, storage, verify, tokens, mailer }: AppDe
 
   const deps = { db, storage, config, tokens, mailer }
   // Public: the credential is the playback token in the path, or the recipient's viewer token.
-  app.use('/api/media/playback', playbackRoutes(deps))
-  app.use('/api/media/share', recipientRoutes(deps))
+  // Each mount records its path first, for the route label of the request metric (metrics.ts).
+  const mount = (path: string, ...handlers: express.RequestHandler[]) => app.use(path, markMount(path), ...handlers)
+  mount('/api/media/playback', playbackRoutes(deps))
+  mount('/api/media/share', recipientRoutes(deps))
   // Everything else needs a valid access token (ADR 0002). Paths match the gateway prefix.
-  app.use('/api/media/videos', requireAuth(verify), videoRoutes(db, storage, config), sharingRoutes(deps))
-  app.use('/api/media/usage', requireAuth(verify), usageRoutes(db, config))
+  mount('/api/media/videos', requireAuth(verify), videoRoutes(db, storage, config), sharingRoutes(deps))
+  mount('/api/media/usage', requireAuth(verify), usageRoutes(db, config))
 
   app.use(notFoundHandler)
   app.use(errorHandler)

@@ -110,6 +110,18 @@ describe('upload flow', () => {
     })
   })
 
+  it('stores the request id with the outbox event (F11)', async () => {
+    const video = await startUpload()
+    storage.objects.set(rawKeyFor(1, video.id), { sizeBytes: 4000, contentType: 'video/mp4' })
+    const res = await request(app)
+      .post(`/api/media/videos/${video.id}/upload-complete`)
+      .set(await bearer(alice))
+      .set('X-Request-Id', 'it-rid-1')
+    expect(res.status).toBe(200)
+    const [event] = await db.outboxEvent.findMany()
+    expect(event!.requestId).toBe('it-rid-1')
+  })
+
   it('completing twice is idempotent: same result, still one event', async () => {
     const video = await uploadedVideo()
     const again = await request(app).post(`/api/media/videos/${video.id}/upload-complete`).set(await bearer(alice))

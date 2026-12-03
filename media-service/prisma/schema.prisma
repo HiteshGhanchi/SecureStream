@@ -69,6 +69,8 @@ model OutboxEvent {
   data        Json
   occurredAt  DateTime  @default(now()) @map("occurred_at") @db.Timestamptz(6)
   publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
+  // The request that caused the event (F11); sent as the Kafka header `request-id`.
+  requestId   String?   @map("request_id") @db.VarChar(128)
 
   @@index([publishedAt, occurredAt])
   @@map("outbox")

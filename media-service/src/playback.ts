@@ -10,6 +10,8 @@ import { HttpError } from './errors.js'
 import type { ShareLink, Video } from './generated/prisma/client.js'
 import { hlsPrefixFor, type Storage } from './storage.js'
 import { TokenError, type PlaybackClaims, type Tokens } from './tokens.js'
+import { requestIdOf } from './log.js'
+import { playbackStarts } from './metrics.js'
 
 export type LinkStatus = 'active' | 'revoked' | 'expired' | 'exhausted' | 'unavailable'
 
@@ -48,14 +50,19 @@ export interface PlaybackDeps {
  * started one within VIEW_DEDUPE_MINUTES (a reload). For a recipient, the view limit is checked and
  * the count incremented in one statement, so concurrent starts cannot exceed it.
  */
-export async function startPlayback({ db, config, tokens }: PlaybackDeps, video: Video, viewer: Viewer) {
+export async function startPlayback(
+  { db, config, tokens }: PlaybackDeps,
+  video: Video,
+  viewer: Viewer,
+  requestId: string | null = null,
+) {
   if (video.status !== 'ready' || !video.hlsPlaylistKey) {
     throw new HttpError(409, 'video_unavailable', 'This video is not ready to play yet')
   }
   const since = new Date(Date.now() - config.VIEW_DEDUPE_MINUTES * 60_000)
   const sessionId = uuidv7()
 
-  await db.$transaction(async (tx) => {
+  const countedView = await db.$transaction(async (tx) => {
     const recent = await tx.playbackSession.findFirst({
       where: {
         videoId: video.id,
@@ -105,6 +112,7 @@ export async function startPlayback({ db, config, tokens }: PlaybackDeps, video:
         type: 'playback.started',
         version: 1,
         key: video.id,
+        requestId,
         data: {
           session_id: sessionId,
           video_id: video.id,
@@ -115,7 +123,9 @@ export async function startPlayback({ db, config, tokens }: PlaybackDeps, video:
         },
       },
     })
+    return counted
   })
+  playbackStarts.inc({ viewer: viewer.kind, counted: String(countedView) })
 
   const claims: PlaybackClaims = {
     sid: sessionId,
@@ -267,6 +277,7 @@ export function playbackRoutes({ db, storage, config, tokens }: PlaybackDeps): R
           type: 'playback.heartbeat',
           version: 1,
           key: video.id,
+          requestId: requestIdOf(req),
           data: { session_id: claims.sid, video_id: video.id, viewer_kind: claims.kind, position_seconds: position, playing: body.playing },
         },
       }),

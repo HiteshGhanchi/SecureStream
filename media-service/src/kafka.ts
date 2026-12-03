@@ -34,6 +34,27 @@ export async function createPublisher(kafka: KafkaClient): Promise<Publisher & {
 export interface ConsumedMessage {
   topic: string
   value: string | null
+  /** Header values as strings (`event-id`, `event-type`, `request-id`, ...). */
+  headers: Record<string, string>
+}
+
+// Same rule as for X-Request-Id: anything else is dropped, not logged.
+const VALID_REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/
+
+/** The `request-id` header if it is sane, otherwise null (events published before F11 have none). */
+export function requestIdFrom(headers: Record<string, string>): string | null {
+  const value = headers['request-id']
+  return value !== undefined && VALID_REQUEST_ID.test(value) ? value : null
+}
+
+export function decodeHeaders(raw: Record<string, unknown> | undefined): Record<string, string> {
+  const headers: Record<string, string> = {}
+  for (const [name, value] of Object.entries(raw ?? {})) {
+    const first = Array.isArray(value) ? value[0] : value
+    if (typeof first === 'string') headers[name] = first
+    else if (Buffer.isBuffer(first)) headers[name] = first.toString('utf8')
+  }
+  return headers
 }
 
 /**
@@ -52,7 +73,7 @@ export async function runConsumer(
   await consumer.subscribe({ topics: [...topics] })
   await consumer.run({
     eachMessage: async ({ topic, message }) => {
-      await handle({ topic, value: message.value?.toString('utf8') ?? null })
+      await handle({ topic, value: message.value?.toString('utf8') ?? null, headers: decodeHeaders(message.headers) })
     },
   })
   log.info({ group_id: groupId, topics }, 'consumer started')

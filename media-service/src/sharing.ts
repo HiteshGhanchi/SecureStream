@@ -15,6 +15,7 @@ import type { Mailer } from './mailer.js'
 import { linkStatus, linkStatusError, startPlayback, type PlaybackDeps } from './playback.js'
 import { activeLinks, lockCompanyQuota, planLimitError } from './usage.js'
 import { TokenError } from './tokens.js'
+import { requestIdOf } from './log.js'
 
 export interface SharingDeps extends PlaybackDeps {
   mailer: Mailer
@@ -79,7 +80,7 @@ export function sharingRoutes(deps: SharingDeps): Router {
     if (!id.success) throw notFound()
     const video = await db.video.findFirst({ where: { id: id.data, companyId: identity.companyId } })
     if (!video) throw notFound()
-    res.status(201).json(await startPlayback(deps, video, { kind: 'user', userId: identity.userId, email: identity.email }))
+    res.status(201).json(await startPlayback(deps, video, { kind: 'user', userId: identity.userId, email: identity.email }, requestIdOf(req)))
   })
 
   router.post('/:id/shares', async (req, res) => {
@@ -367,7 +368,7 @@ export function recipientRoutes(deps: SharingDeps): Router {
     // limit itself, atomically, for every playback that counts as a view.
     const status = linkStatus(link, link.video)
     if (status !== 'active' && status !== 'exhausted') throw linkStatusError(status)
-    res.status(201).json(await startPlayback(deps, link.video, { kind: 'recipient', email: link.recipientEmail, link }))
+    res.status(201).json(await startPlayback(deps, link.video, { kind: 'recipient', email: link.recipientEmail, link }, requestIdOf(req)))
   })
 
   return router

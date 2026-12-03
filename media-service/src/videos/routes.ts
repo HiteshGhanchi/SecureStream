@@ -10,6 +10,8 @@ import { HttpError, notFound } from '../errors.js'
 import type { Prisma, Video } from '../generated/prisma/client.js'
 import { hlsPrefixFor, rawKeyFor, type Storage } from '../storage.js'
 import { lockCompanyQuota, maxUploadBytes, planLimitError, storageUsed, transcodeSecondsThisMonth } from '../usage.js'
+import { requestIdOf } from '../log.js'
+import { planLimitRefusals, uploadsCompleted, uploadsStarted } from '../metrics.js'
 
 const STATUSES = ['pending_upload', 'uploaded', 'processing', 'ready', 'failed'] as const
 
@@ -110,6 +112,7 @@ export function videoRoutes(db: Db, storage: Storage, config: Config): Router {
     }
     const sizeLimit = maxUploadBytes(identity.entitlements, config)
     if (body.sizeBytes > sizeLimit.max) {
+      if (sizeLimit.reason === 'plan') planLimitRefusals.inc({ limit: 'max_upload' })
       throw new HttpError(413, 'too_large', 'The file is larger than the upload limit', {
         max_bytes: sizeLimit.max,
         reason: sizeLimit.reason,
@@ -157,6 +160,7 @@ export function videoRoutes(db: Db, storage: Storage, config: Config): Router {
       })
     })
 
+    uploadsStarted.inc()
     req.log.info({ video_id: id, size_bytes: body.sizeBytes }, 'upload started')
     res.status(201).json({
       video: await present(video),
@@ -185,12 +189,14 @@ export function videoRoutes(db: Db, storage: Storage, config: Config): Router {
       throw new HttpError(409, 'upload_invalid', 'The uploaded file type does not match what was declared')
     }
 
+    let completed = false
     const updated = await db.$transaction(async (tx) => {
       // Conditional on the status, so two concurrent calls publish one event.
       const { count } = await tx.video.updateMany({
         where: { id, companyId: identity.companyId, status: 'pending_upload' },
         data: { status: 'uploaded', sizeBytes: BigInt(stored.sizeBytes), uploadedAt: new Date() },
       })
+      completed = count === 1
       if (count === 1) {
         await tx.outboxEvent.create({
           data: {
@@ -199,6 +205,7 @@ export function videoRoutes(db: Db, storage: Storage, config: Config): Router {
             type: 'video.uploaded',
             version: 1,
             key: id,
+            requestId: requestIdOf(req),
             data: {
               video_id: id,
               raw_key: video.rawKey,
@@ -213,7 +220,10 @@ export function videoRoutes(db: Db, storage: Storage, config: Config): Router {
       return findInCompany(tx, id, identity)
     })
 
-    req.log.info({ video_id: id, size_bytes: stored.sizeBytes }, 'upload completed')
+    if (completed) {
+      uploadsCompleted.inc()
+      req.log.info({ video_id: id, size_bytes: stored.sizeBytes }, 'upload completed')
+    }
     res.json({ video: await present(updated) })
   })
 
@@ -292,6 +302,7 @@ export function videoRoutes(db: Db, storage: Storage, config: Config): Router {
             type: 'video.deleted',
             version: 1,
             key: id,
+            requestId: requestIdOf(req),
             data: { video_id: id, deleted_by: identity.userId },
           },
         })

@@ -14,6 +14,8 @@ const csv = z
 const schema = z.object({
   PORT: z.coerce.number().int().positive().default(8002),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  // Port that serves Prometheus metrics (F11); unset means no metrics server. Never the app port.
+  METRICS_PORT: z.coerce.number().int().min(1).max(65535).optional(),
   DATABASE_URL: z.string().min(1),
 
   // Access tokens from auth (ADR 0002).

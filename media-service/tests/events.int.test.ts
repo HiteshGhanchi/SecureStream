@@ -5,6 +5,8 @@ import { v7 as uuidv7 } from 'uuid'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { createDb } from '../src/db.js'
 import { processorEvent, type ProcessorEvent } from '../src/events.js'
+import { registry } from '../src/metrics.js'
+import { registerPipelineGauges } from '../src/pipeline-metrics.js'
 import { pruneEvents, relayBatch, type OutgoingMessage, type Publisher } from '../src/relay.js'
 import { applyProcessorEvent } from '../src/results.js'
 import { FakeStorage } from './helpers.js'
@@ -82,6 +84,23 @@ describe('outbox relay', () => {
     expect(publisher.sent).toHaveLength(2)
   })
 
+  it('sends the stored request id as the request-id header, and none when there is none', async () => {
+    const key = uuidv7()
+    const withId = await db.outboxEvent.create({
+      data: { id: uuidv7(), companyId: 1, type: 'video.uploaded', version: 1, key, data: { video_id: key }, requestId: 'it-rid-2' },
+    })
+    await addEvent('video.deleted', key)
+    const publisher = new RecordingPublisher()
+    await relayBatch(db, publisher, 100)
+    expect(publisher.sent[0]!.headers).toEqual({
+      'event-id': withId.id,
+      'event-type': 'video.uploaded',
+      'event-version': '1',
+      'request-id': 'it-rid-2',
+    })
+    expect(publisher.sent[1]!.headers).not.toHaveProperty('request-id')
+  })
+
   it('leaves rows unpublished when the broker fails, and sends them on the next attempt', async () => {
     await addEvent()
     const publisher = new RecordingPublisher()
@@ -146,6 +165,26 @@ function event(type: ProcessorEvent['type'], videoId: string, data: object = {},
     data: { video_id: videoId, ...defaults, ...data },
   })
 }
+
+describe('pipeline gauges', () => {
+  it('report the outbox backlog and the videos waiting for the processor', async () => {
+    registerPipelineGauges(db, undefined, log)
+    const old = await addEvent()
+    await db.outboxEvent.update({ where: { id: old.id }, data: { occurredAt: new Date(Date.now() - 120_000) } })
+    await addEvent()
+    await addVideo('uploaded')
+    await addVideo('uploaded')
+    await addVideo('processing')
+    await addVideo('ready')
+
+    const text = await registry.metrics()
+    expect(text).toMatch(/^securestream_outbox_unpublished 2$/m)
+    const age = Number(/^securestream_outbox_oldest_unpublished_age_seconds (\S+)$/m.exec(text)![1])
+    expect(age).toBeGreaterThanOrEqual(119)
+    expect(text).toMatch(/^securestream_videos\{status="uploaded"\} 2$/m)
+    expect(text).toMatch(/^securestream_videos\{status="processing"\} 1$/m)
+  })
+})
 
 describe('processor results', () => {
   const apply = (e: ProcessorEvent, storage = new FakeStorage()) => applyProcessorEvent(db, storage, e, log)
