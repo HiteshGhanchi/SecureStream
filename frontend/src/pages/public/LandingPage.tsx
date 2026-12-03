@@ -10,7 +10,7 @@ const PLANS = [
   {
     name: 'Pro',
     blurb: 'For teams that share video with clients every week.',
-    features: ['Priced per person', 'Unlimited share links', 'Viewer analytics: who watched and how far', 'Link expiry, view limits and revocation'],
+    features: ['One monthly price for the team', 'Hundreds of active share links', 'Viewer analytics: who watched and how far', 'Link expiry, view limits and revocation'],
     featured: true,
   },
   {

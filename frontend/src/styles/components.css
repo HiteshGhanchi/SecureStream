@@ -1036,3 +1036,54 @@
 .plan .badge {
   align-self: flex-start;
 }
+
+/* ---------- Plan and usage (F10) ---------- */
+.plan-status {
+  margin-left: var(--space-3);
+  vertical-align: middle;
+}
+
+.plan__price {
+  margin: 0;
+}
+
+.plan__price strong {
+  font-size: 1.4rem;
+}
+
+.usage-title {
+  font-size: 1rem;
+  margin-top: var(--space-5);
+}
+
+.usage {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+}
+
+.usage__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.usage__label {
+  font-weight: 600;
+}
+
+.usage__value {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.progress--warn::-webkit-progress-value {
+  background: var(--warning);
+}
+
+.progress--warn::-moz-progress-bar {
+  background: var(--warning);
+}

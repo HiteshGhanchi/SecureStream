@@ -5,6 +5,7 @@ import { AppShell, PublicShell } from './components/AppShell'
 import { EmptyState } from './components/ui'
 import { MANAGERS } from './lib/types'
 import { CompanyPage } from './pages/admin/CompanyPage'
+import { InvoicesPage } from './pages/admin/InvoicesPage'
 import { PlanPage } from './pages/admin/PlanPage'
 import { UsersPage } from './pages/admin/UsersPage'
 import { LibraryPage } from './pages/app/LibraryPage'
@@ -61,6 +62,7 @@ export const router = createBrowserRouter([
           { path: '/admin/company', element: <RequireRole roles={MANAGERS}><CompanyPage /></RequireRole> },
           { path: '/admin/users', element: <RequireRole roles={MANAGERS}><UsersPage /></RequireRole> },
           { path: '/admin/plan', element: <RequireRole roles={MANAGERS}><PlanPage /></RequireRole> },
+          { path: '/admin/billing', element: <RequireRole roles={MANAGERS}><InvoicesPage /></RequireRole> },
         ],
       },
       { path: '*', element: <NotFound /> },

@@ -13,6 +13,10 @@ RUN npm run build
 FROM nginxinc/nginx-unprivileged:1.31.7-alpine AS runtime
 # Origins the Content-Security-Policy allows besides the app itself; override per deployment.
 ENV API_ORIGIN=http://localhost:8001 STORAGE_ORIGIN=http://localhost:8333
+ENV PADDLE_SCRIPT_ORIGINS=https://cdn.paddle.com \
+    PADDLE_FRAME_ORIGINS="https://sandbox-buy.paddle.com https://buy.paddle.com" \
+    PADDLE_CONNECT_ORIGINS="https://*.paddle.com" \
+    PADDLE_IMG_ORIGINS="https://*.paddle.com"
 # The image runs envsubst on /etc/nginx/templates/*.template into /etc/nginx/conf.d at start.
 COPY nginx/ /etc/nginx/templates/
 COPY --from=build /app/dist /usr/share/nginx/html

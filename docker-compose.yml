@@ -222,6 +222,11 @@ services:
     build:
       context: ./api-gateway
     environment:
+      # Dev: every browser and test run shares one IP (the Docker host), so public endpoints
+      # (sign-in, refresh, plans) get more room than the production default of 30 per minute.
+      RATE_LIMIT_ANONYMOUS: ${RATE_LIMIT_ANONYMOUS:-300}
+      # Dev: automated tests click faster than people; the production defaults are 60/300 for Free.
+      RATE_LIMIT_PLANS: '{"free":{"user":600,"company":3000},"pro":{"user":1200,"company":6000},"business":{"user":2400,"company":12000}}'
       AUTH_JWKS_URL: http://auth:8000/auth/.well-known/jwks.json
       REDIS_URL: redis://redis:6379/0
       AUTH_SERVICE_URL: http://auth:8000

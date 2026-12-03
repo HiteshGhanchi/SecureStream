@@ -5,4 +5,6 @@ add_header X-Frame-Options "DENY" always;
 add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
 # The API and playlists come from the gateway, segments and images from object storage. Safari's
 # native HLS loads the playlist itself, so media-src needs the gateway too.
-add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${STORAGE_ORIGIN}; media-src 'self' blob: ${API_ORIGIN} ${STORAGE_ORIGIN}; connect-src 'self' ${API_ORIGIN} ${STORAGE_ORIGIN}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+# Paddle.js (billing checkout) loads from cdn.paddle.com and opens its checkout in a frame. Paddle
+# publishes no official list of origins, so they are settings (defaults in the Dockerfile).
+add_header Content-Security-Policy "default-src 'self'; script-src 'self' ${PADDLE_SCRIPT_ORIGINS}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${STORAGE_ORIGIN} ${PADDLE_IMG_ORIGINS}; media-src 'self' blob: ${API_ORIGIN} ${STORAGE_ORIGIN}; connect-src 'self' ${API_ORIGIN} ${STORAGE_ORIGIN} ${PADDLE_CONNECT_ORIGINS}; frame-src ${PADDLE_FRAME_ORIGINS}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;

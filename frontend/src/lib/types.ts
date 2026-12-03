@@ -114,3 +114,66 @@ export type ShareVerified = {
 
 export const MANAGERS: readonly Role[] = ['owner', 'admin']
 export const UPLOADERS: readonly Role[] = ['owner', 'admin', 'creator']
+
+// --- Billing (F10) ---
+
+export type PlanId = 'free' | 'pro' | 'business'
+
+export type PlanLimits = {
+  storage_bytes: number | null
+  transcode_minutes_per_month: number | null
+  seats: number | null
+  active_links: number | null
+  max_upload_bytes: number
+  leak_tracing: boolean
+}
+
+export type Plan = { id: PlanId; name: string; rank: number; limits: PlanLimits; list_price_usd_cents: number | null }
+
+export type CheckoutConfig = { provider: 'fake' | 'paddle'; environment: 'sandbox'; client_token: string | null }
+
+export type SubscriptionStatus = 'trialing' | 'active' | 'past_due' | 'paused' | 'canceled'
+
+export type BillingState = {
+  plan: Plan | null
+  subscription: {
+    plan: PlanId
+    status: SubscriptionStatus
+    currency_code: string
+    current_period_starts_at: string | null
+    current_period_ends_at: string | null
+    next_billed_at: string | null
+    scheduled_change: { action: string; effective_at: string | null } | null
+  } | null
+  seats: { used: number; limit: number | null }
+  past_due: boolean
+  multiple_live: boolean
+  has_customer: boolean
+  checkout: CheckoutConfig
+}
+
+export type Usage = {
+  plan: string
+  period: { start: string; end: string }
+  storage_bytes: number
+  transcode_seconds: number
+  active_links: number
+  limits: {
+    storage_bytes: number | null
+    transcode_minutes: number | null
+    active_links: number | null
+    max_upload_bytes: number
+    leak_tracing: boolean
+  } | null
+}
+
+export type Invoice = {
+  id: string
+  invoice_number: string | null
+  status: string
+  currency_code: string
+  subtotal: number
+  tax: number
+  total: number
+  billed_at: string | null
+}
