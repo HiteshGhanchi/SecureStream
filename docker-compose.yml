@@ -383,7 +383,7 @@ services:
     # renditions about 18 GB. FFmpeg's memory and thread use are bounded here.
     volumes:
       - processor_temp:/app/temp
-    mem_limit: 3g
+    mem_limit: ${PROCESSOR_MEM_LIMIT:-3g}
     pids_limit: 256
     environment:
       KAFKA_BROKERS: kafka:9094
