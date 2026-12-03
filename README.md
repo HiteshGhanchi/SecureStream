@@ -4,7 +4,7 @@ Secure, traceable video links for companies. Send a confidential video to anyone
 inside or outside your company: every viewer is identified, every view is measured,
 and a leaked copy can be traced back to the person who leaked it.
 
-> Status: early development (F0 to F9 done; F7b deferred). **Start with [`docs/ROADMAP.md`](docs/ROADMAP.md)**:
+> Status: early development (F0 to F10 done; F7b deferred). **Start with [`docs/ROADMAP.md`](docs/ROADMAP.md)**:
 > the product, the feature plan and its status, known bugs, and how we work.
 > Key technical decisions are in [`docs/adr/`](docs/adr/).
 
@@ -12,9 +12,9 @@ and a leaked copy can be traced back to the person who leaked it.
 
 | Folder | Service | Stack | State |
 |---|---|---|---|
-| [`auth/`](auth/AUTH_README.md) | Companies, users, SSO broker (OIDC per email domain), RS256 tokens | Python, FastAPI, SQLAlchemy, Alembic | Working |
+| [`auth/`](auth/AUTH_README.md) | Companies, users, SSO broker (OIDC per email domain), RS256 tokens, plans, seats and billing (simulated in dev compose; Paddle sandbox optional) | Python, FastAPI, SQLAlchemy, Alembic | Working |
 | [`api-gateway/`](api-gateway/API_README.md) | Token check, rate limits, routing to auth and media | Python, FastAPI, Redis | Working |
-| [`media-service/`](media-service/MEDIA_README.md) | Videos, uploads, library, secure playback, share links with email codes, viewer analytics; outbox relay and result consumer (`media-worker`) | TypeScript, Express, Prisma, Kafka | Working |
+| [`media-service/`](media-service/MEDIA_README.md) | Videos, uploads, library, secure playback, share links with email codes, viewer analytics, plan limits (storage, minutes, links, upload size); outbox relay and result consumer (`media-worker`) | TypeScript, Express, Prisma, Kafka | Working |
 | [`video-processor/`](video-processor/PROCESSOR_README.md) | Kafka worker: validates uploads, transcodes to an HLS ladder (1080p/720p/360p) with poster and thumbnail | TypeScript, Kafka, FFmpeg | Working |
 | [`frontend/`](frontend/README.md) | Product UI: landing, sign-in, library, upload, watch page, sharing, admin, recipient page | React, Vite, React Router, hls.js, TypeScript | Working |
 | `keycloak/` | Dev-only identity provider for sample tenant companies | Keycloak | Realms `companya`, `companyb` |
@@ -47,6 +47,10 @@ already in use on your machine), copy [`.env.example`](.env.example) to `.env`:
 AUTH_DB_PORT=55432 make up
 make test AUTH_DB_PORT=55432
 ```
+
+In dev compose billing runs in simulated mode (`BILLING_PROVIDER=fake`): there is no Paddle account and
+no money moves. Choosing, changing and cancelling a plan go through signed webhooks, as they would
+with Paddle. To use Paddle's sandbox instead, see [Billing in the auth README](auth/AUTH_README.md#billing-f10).
 
 ### Local endpoints
 

@@ -80,7 +80,7 @@ The limits come from the access token's `ent` claim ([ADR 0010](../docs/adr/0010
 | Limit | Checked at | Measured as | Answer |
 |---|---|---|---|
 | Upload size | upload start | the declared size, against the plan's maximum (never above `MAX_UPLOAD_BYTES`, 5 GB) | `413 too_large`, `details.reason` `plan` or `global` |
-| Storage | upload start | sum of uploaded source files; unfinished uploads reserve their size until their upload link has expired | `403 plan_limit_reached`, `details.limit: storage` |
+| Storage | upload start | sum of uploaded source files; unfinished uploads reserve their size for a day (never less than their upload link's lifetime), since a large upload can run long after its link was issued | `403 plan_limit_reached`, `details.limit: storage` |
 | Processing minutes | upload start | `usage_months`, added once per `video.ready`, per UTC month; deleting a video does not give minutes back. A soft cap: uploads already started still finish | `403 plan_limit_reached`, `details.limit: transcode_minutes` |
 | Active share links | share creation | links not revoked, not expired, view limit not reached; a batch over the limit is refused whole | `403 plan_limit_reached`, `details.limit: active_links` |
 

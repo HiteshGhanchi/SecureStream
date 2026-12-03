@@ -4,7 +4,7 @@ This file is the single source of truth for what we are building, in what order,
 and how we work. Anyone who clones the repo (on any machine, human or tool) should
 be able to pick up the next feature from here without any other context.
 
-Last updated: 2026-12-03 (F0 to F9 done; F7b deferred).
+Last updated: 2026-12-03 (F0 to F10 done; F7b deferred).
 
 ---
 
@@ -63,6 +63,7 @@ Decisions behind this are in [`docs/adr/`](adr/):
 | [0007](adr/0007-gateway-rate-limits.md) | Rate limits per user and company by plan, per IP when anonymous; fail open without Redis |
 | [0008](adr/0008-onboarding-and-tenancy.md) | Self-serve signup by magic link, DNS domain ownership, join on verified domains, invitations as pre-created accounts |
 | [0009](adr/0009-frontend-app.md) | Frontend: static SPA calling the gateway directly; access token in memory, refresh token in a rotating httpOnly cookie; watermark drawn by the page |
+| [0010](adr/0010-billing-entitlements-and-paddle.md) | Plan limits in the access token (`ent`), enforced in media-service; seats in auth; Paddle over REST in sandbox, webhooks as the only source of billing state; simulated provider in dev and tests (amends 0006) |
 
 ## 3. Feature plan
 
@@ -83,8 +84,8 @@ Do them in this order; the "needs" column is the hard dependency.
 | F7b | Leak tracing (first to cut if short on time) | F7 | Deferred |
 | F8 | Roles, onboarding, admin | F3a | **Done** |
 | F9 | Frontend (product UI) | F7, F8 | **Done** |
-| F10 | Billing with Paddle (sandbox) | F8, F9 | Next |
-| F11 | Observability | F5 | |
+| F10 | Billing with Paddle (sandbox) | F8, F9 | **Done** |
+| F11 | Observability | F5 | **Next** |
 | F12 | Security hardening | all | |
 | F13 | Production readiness (still local) | all | |
 
@@ -307,7 +308,7 @@ limitations, stated in the README: the app needs HTTPS outside `localhost` (cros
 locking), Firefox and Safari ignore the fullscreen restriction so their native fullscreen shows no
 watermark, and the app and API must share a site for the refresh cookie to work.
 
-### F10. Billing (Paddle sandbox)
+### F10. Billing (Paddle sandbox) (done)
 Plans as data with limits (storage GB, transcode minutes/month, seats, active links,
 max upload size, leak tracing), enforced in media-service with clear UI errors. Usage
 counters per company per month. Paddle checkout and subscriptions, webhook endpoint
@@ -315,6 +316,8 @@ with signature verification and idempotency, states (trialing, active, past due,
 cancelled), plan changes, invoices view. Multi-currency prices; Paddle handles tax/VAT
 as merchant of record. No real payments this round. Write down (as a note, not code)
 what Paddle needs before accepting live payments, with links.
+
+Done (details in [`auth/AUTH_README.md`](../auth/AUTH_README.md#billing-f10) and [`media-service/MEDIA_README.md`](../media-service/MEDIA_README.md#plan-limits-f10), decisions in [ADR 0010](adr/0010-billing-entitlements-and-paddle.md)). Plans are rows in auth with placeholder limits and prices. `companies.plan` changes only after a webhook has been applied. Plan limits reach media-service in the access token (`ent`), so no service-to-service secret is needed; a plan change reaches other sessions within 10 minutes. Seats are enforced in auth. Storage, transcode minutes per UTC month and active links are enforced in media-service, under a per-company lock. Paddle is called over REST with httpx, because the official SDK is synchronous. Webhook signatures are checked with the standard library, events are stored by id in the same transaction as their effect, and out-of-order snapshots are ignored. Without Paddle credentials, billing runs in a simulated mode that sends signed, Paddle-shaped events to the real webhook endpoint through the gateway, so development and CI run offline. Settings refuse live keys, so no live payment is possible. The tests cover the signature check and settings, webhooks (including concurrent duplicates and a forged company), the simulated provider end to end, the Paddle client against a mock transport, seats (including concurrent invitations), media limits (including concurrent uploads), the frontend limit messages, and a Playwright journey for a Company B user: subscribe to Pro, switch to Business with a preview, cancel at period end, keep the plan, see the invoice, and return to Free. Differences from the plan: the webhook IP allowlist and the replay command were not built; seats are shown on the billing endpoint, not on the company endpoint; the users page does not disable invitations at the seat limit, the server refuses them and the page shows why; the Paddle origins in the Content-Security-Policy are not yet checked in a browser. A code review then led to fixes: the real provider became the default (simulated mode can complete checkouts without paying), paused subscriptions can be resumed or ended, cancelling works while past due, checkouts and webhooks lock the company row (no double subscription from two tabs, no lost plan update), only configured prices grant a plan, webhook bodies are capped while reading, a seat-limited magic link stays usable, unfinished uploads keep their storage reservation for a day, and the plan page no longer gets stuck when a poll fails. Not done: no manual checkout has been run against a real Paddle sandbox account (the steps are in the auth README); no reconciliation job against Paddle's API (F13); live payments (what they need is in [`docs/PADDLE_GO_LIVE.md`](PADDLE_GO_LIVE.md)).
 
 ### F11. Observability
 Request ids end to end, structured logs everywhere, Prometheus metrics (per-route
@@ -470,12 +473,13 @@ Needs Docker with Compose v2, Python 3.12, Node 22+, `make`. If `python3` is not
 
 ### Decisions already made
 - Product: secure video links (ADR 0001). Name: SecureStream (check trademark before selling).
-- Payments: Paddle, sandbox only this round.
+- Payments: Paddle, sandbox only this round. Dev compose and the tests simulate billing (`BILLING_PROVIDER=fake`); the code default is the real provider (ADR 0010).
+- Entitlements: plan limits travel in the access token (`ent` claim), not through an internal auth endpoint (ADR 0010).
 - Events: Kafka, via outbox + relay; Debezium dropped.
 - StreamFlow import: plain copy with a provenance note (no history).
 - Dev object storage: SeaweedFS.
 - TypeScript 6 in `media-service` (typescript-eslint does not support TS 7 yet).
 
 ### Still open
-- Plan prices and currencies (decide in F10).
+- Plan prices (placeholders today), currencies (USD base), trial length, dunning policy, and flat tiers or per-seat pricing. The owner decides these before live; the list is in [`PADDLE_GO_LIVE.md`](PADDLE_GO_LIVE.md), section 3.
 - Whether to keep Kafka in the cloud round or swap to a managed queue / Postgres (decide in the deploy round; code stays behind an interface).

@@ -1,6 +1,6 @@
 # ADR 0006: Billing placement and payment provider
 
-- Status: accepted (provider comparison and plan prices finalised in F10)
+- Status: accepted, amended by ADR 0010
 - Date: 2026-11-27
 
 ## Context

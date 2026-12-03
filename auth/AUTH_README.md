@@ -228,6 +228,197 @@ Cookie endpoints (`/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `/auth/lo
 `CSRF_TRUSTED_ORIGINS` (`Origin` header, or `Sec-Fetch-Site: cross-site`). That is on top of the
 refresh cookie's `SameSite=Strict`. Requests with neither header are not from a browser page and pass.
 
+## Billing (F10)
+
+Billing lives in auth ([ADR 0006](../docs/adr/0006-billing-placement-and-provider.md), amended by
+[ADR 0010](../docs/adr/0010-billing-entitlements-and-paddle.md)). Auth holds the plans, the
+company's subscription and invoices, and the seat limit. The limits that media-service enforces
+travel in the access token as `ent` (see Token Model).
+
+Paddle is used in **sandbox only**: the settings check refuses live keys. Dev compose and the
+tests run billing in **simulated mode** (`BILLING_PROVIDER=fake`): no Paddle account, no money, and
+the same webhook path as Paddle. Simulated mode can complete a checkout without paying, so it is
+never the default: the code defaults to `paddle`, which refuses to start without sandbox keys.
+
+### Plans
+
+| Plan | Price (USD per month, placeholder) | Storage | Minutes per month | Seats | Active links | Max upload | Leak tracing |
+|---|---|---|---|---|---|---|---|
+| Free | $0 | 5 GiB | 60 | 3 | 10 | 1 GiB | no |
+| Pro | $49 | 250 GiB | 1,000 | 15 | 500 | 2 GiB | no |
+| Business | $199 | 2 TiB | 5,000 | 50 | unlimited | 5 GiB | yes, once F7b lands |
+
+Plans are rows in the `plans` table (migration `d8f3a1c6b2e4_plans.py`), and `companies.plan`
+refers to a plan id. Prices are placeholders for display; Paddle holds the real, localised prices.
+The owner sets the values (see [`docs/PADDLE_GO_LIVE.md`](../docs/PADDLE_GO_LIVE.md)). How the
+storage, minutes and link limits are measured and enforced is in
+[`media-service/MEDIA_README.md`](../media-service/MEDIA_README.md#plan-limits-f10).
+
+Seats count active members. An invited person who has not signed in yet counts too. A seat is
+checked when someone is invited, reactivated, joins by magic link, or signs in with SSO for the
+first time. A deactivated member frees the seat.
+
+### Endpoints
+
+All routes are under `/auth/billing`. **Admin** means owner or admin.
+
+| Method and path | Who | What |
+|---|---|---|
+| `GET /auth/billing/plans` | anyone | Plans with their limits, and the checkout settings (`provider`, `environment`, `client_token`) |
+| `POST /auth/billing/webhooks/paddle` | Paddle, signed | Subscription and transaction events (see Webhooks) |
+| `GET /auth/billing` | admin | Plan, subscription, `seats` (`used`, `limit`), `past_due`, `multiple_live`, checkout settings |
+| `POST /auth/billing/checkout` `{plan}` | admin | `201 {transaction_id, plan, provider, environment, client_token}`: the transaction the app opens in Paddle.js. `409 already_subscribed` if there is a subscription (use change) |
+| `POST /auth/billing/subscription/preview` `{plan}` | admin | What the change costs now and at the next renewal |
+| `POST /auth/billing/subscription/change` `{plan}` | admin | `202 {status: "pending"}`. `plan: "free"` cancels at the end of the period |
+| `POST /auth/billing/subscription/cancel` | admin | `202`. Cancels at the end of the current period, also while a payment is past due |
+| `POST /auth/billing/subscription/keep` | admin | `202`. Removes a scheduled cancellation |
+| `POST /auth/billing/subscription/resume` | admin | `202`. Resumes a paused subscription now (`409 not_paused` otherwise). A paused subscription cannot change plan, and cancelling it ends it immediately (Paddle's rule) |
+| `GET /auth/billing/invoices` | admin | The company's latest 100 invoices |
+| `GET /auth/billing/invoices/{transaction_id}/pdf` | admin | `{url}`. `404` for another company's invoice. The link expires after an hour, so it is never stored |
+| `POST /auth/billing/portal` | admin | Paddle customer-portal links, for example to update a card after a failed payment. Open them in a new tab, never in a frame |
+| `POST /auth/billing/dev/checkouts/{transaction_id}/complete` | admin, simulated only | Completes a simulated checkout |
+| `POST /auth/billing/dev/simulate` `{scenario}` | admin, simulated only | `past_due`, `recover`, `pause`, `resume` or `cancel_now` |
+
+The two `dev` routes return `404` when `BILLING_PROVIDER=paddle`.
+
+Change, cancel and keep answer `202` but change nothing locally: the new plan appears when the webhook arrives.
+The app polls `GET /auth/billing` until the plan changes, then refreshes its token.
+
+| Error | When |
+|---|---|
+| `400 invalid_plan` | A plan that is not `pro` or `business` where a paid plan is needed |
+| `404 no_subscription` | Changing or cancelling without a subscription |
+| `409 past_due` | Paddle refuses changes while a payment is failing: update the payment method first |
+| `409 scheduled_change` | A cancellation is scheduled: keep the plan first |
+| `409 same_plan`, `409 nothing_scheduled` | Nothing to do |
+| `502`, or `503` if retryable | Paddle refused or could not be reached; the body carries Paddle's error code |
+
+### Webhooks
+
+Paddle sends events to `POST /auth/billing/webhooks/paddle`. The gateway passes this path through
+without a token, and gives it its own rate limit (`RATE_LIMIT_WEBHOOK`, 120 per client IP per
+minute), so bursts after a checkout do not share the anonymous limit.
+
+Each request is handled in this order:
+
+1. The raw body is read (more than 256 KB gets `413`). The `Paddle-Signature` header must be an
+   HMAC-SHA256 of `ts:body` with `PADDLE_WEBHOOK_SECRET`, and `ts` must be within
+   `BILLING_WEBHOOK_TOLERANCE_SECONDS` of now. A bad or missing signature gets `400`, and nothing is stored.
+2. The event is stored in `billing_webhook_events` by its `event_id`. A redelivery is reported as
+   `duplicate` and changes nothing. Two identical deliveries at the same moment apply once.
+3. Subscription events (`subscription.created`, `updated`, `activated`, `trialing`, `past_due`,
+   `paused`, `resumed`, `canceled`) and `transaction.completed` are applied in the same database
+   transaction as the event row.
+4. The outcome is stored with the event: `applied`, `duplicate`, `stale`, `unmatched` or `ignored`.
+   Those answer `200`, so Paddle does not retry them. An unexpected error rolls back and answers
+   `500`, so Paddle retries.
+
+**Matching a company.** A subscription is tied to a company only through a checkout that auth
+opened: `custom_data.ss_checkout_id` must name a checkout row, and `custom_data.ss_company_id` must
+be that checkout's company. Otherwise the event is `unmatched` and nothing changes. After that the
+subscription id identifies the company.
+
+**Out of order.** A snapshot older than the last one applied (by `occurred_at`) is `stale` and ignored.
+
+**Which plan counts.**
+
+| Subscription status | Effective plan |
+|---|---|
+| `trialing`, `active` | The subscribed plan |
+| `past_due` | The subscribed plan, kept while Paddle retries the payment |
+| `paused`, `canceled` | Free |
+
+A scheduled cancellation keeps the plan until its date. If a company has two live subscriptions, the
+plan with the higher rank wins, and `multiple_live` is true so the billing page can warn.
+
+The plan on the company is written only by `recompute_company_plan`, after an applied event.
+
+### Simulated mode (`BILLING_PROVIDER=fake`)
+
+- The simulated provider keeps no state of its own. It builds Paddle-shaped events from auth's
+  subscription rows and the plan prices, signs them with `PADDLE_WEBHOOK_SECRET` and posts them to
+  `BILLING_FAKE_WEBHOOK_URL`. In compose that is the gateway, so the same route and signature check
+  run as with Paddle.
+- The app shows a "Simulated checkout" dialog, which says no payment is taken. Completing it sends
+  `subscription.created` and `transaction.completed`.
+- Invoice PDFs are not available. The API returns no link, and the app says so.
+- Dev tools in the frontend (`VITE_DEV_TOOLS`) add buttons that call `POST /dev/simulate`.
+
+### Settings
+
+| Variable | Default | What |
+|---|---|---|
+| `BILLING_PROVIDER` | `fake` | `fake` (simulated) or `paddle` (Paddle sandbox) |
+| `PADDLE_API_KEY` | none | Sandbox API key, `pdl_sdbx_apikey_...`. Required for `paddle` |
+| `PADDLE_CLIENT_TOKEN` | none | Sandbox client-side token, `test_...`. Required for `paddle`. It is sent to the browser |
+| `PADDLE_WEBHOOK_SECRET` | required, at least 32 characters | Secret of the notification destination. The simulated provider signs with it too |
+| `PADDLE_PRODUCT_IDS` | `{}` | JSON object from product id to plan (`pro` or `business`). Required for `paddle` |
+| `PADDLE_PRICE_IDS` | `{}` | JSON object from plan to price id, with exactly the keys `pro` and `business`. Required for `paddle` |
+| `PADDLE_HTTP_TIMEOUT_SECONDS` | `4.0` | Timeout for each Paddle API call |
+| `BILLING_WEBHOOK_TOLERANCE_SECONDS` | `60` | Accepted age of a webhook signature, from 5 to 600 seconds |
+| `BILLING_FAKE_WEBHOOK_URL` | `http://localhost:8000/auth/billing/webhooks/paddle` | Where the simulated provider posts its events. Compose sets it to the gateway |
+
+With `BILLING_PROVIDER=paddle`, start-up fails unless the API key starts with `pdl_sdbx_apikey_`,
+the client token starts with `test_`, and the product and price maps name exactly the plans `pro`
+and `business`. Live keys (`pdl_live_...`) are refused.
+
+### Testing against Paddle's sandbox
+
+These steps are not yet run end to end against a real Paddle sandbox account. They are the check to run.
+
+1. In your Paddle sandbox account, create a product and a price for Pro and for Business. Note the
+   `pro_...` product ids and `pri_...` price ids.
+2. Create a sandbox API key (`pdl_sdbx_apikey_...`) and a sandbox client-side token (`test_...`).
+3. Create a notification destination of type URL, subscribed to the subscription and transaction
+   events, and copy its secret. Its address is the public address from step 4, followed by
+   `/auth/billing/webhooks/paddle`.
+4. Make the gateway (port 8001) reachable from the internet. With the Hookdeck CLI, run
+   `hookdeck listen 8001 paddle --path /auth/billing/webhooks/paddle` and use the URL it prints
+   ([notification destinations](https://developer.paddle.com/webhooks/about/notification-destinations)). With
+   cloudflared, run `cloudflared tunnel --url http://localhost:8001` and add
+   `/auth/billing/webhooks/paddle` to the address it prints. Keep the tunnel running: sandbox
+   retries a failed delivery only three times, within about two minutes. Replay missed events from
+   the notification destination's logs in Paddle.
+5. Set these in the root `.env` (compose passes them to auth), then run `make up` again:
+
+   ```dotenv
+   BILLING_PROVIDER=paddle
+   PADDLE_API_KEY=pdl_sdbx_apikey_...
+   PADDLE_CLIENT_TOKEN=test_...
+   PADDLE_WEBHOOK_SECRET=<the destination's secret, at least 32 characters>
+   PADDLE_PRODUCT_IDS={"pro_...": "pro", "pro_...": "business"}
+   PADDLE_PRICE_IDS={"pro": "pri_...", "business": "pri_..."}
+   ```
+
+6. Sign in as an owner or admin, open the Plan page and choose Pro. Paddle's checkout opens in an
+   overlay; in sandbox, checkout opens on any domain, including `localhost`
+   ([default payment link](https://developer.paddle.com/build/transactions/default-payment-link)).
+   Test cards are listed on the [Sandbox](https://developer.paddle.com/sdks/sandbox) page. Pay with the test card
+   `4242 4242 4242 4242`, which is valid without 3D Secure. Use any future expiry date and any name.
+   The card `4000 0000 0000 0002` is declined, and the company stays on Free.
+7. Check that the notification destination shows deliveries answered with `200`, and that the events
+   were applied:
+
+   ```sql
+   SELECT event_type, outcome, received_at FROM billing_webhook_events ORDER BY received_at;
+   ```
+
+   The Plan page shows Pro once `subscription.created` is applied. If the checkout is blank, the
+   browser console shows any Content-Security-Policy block; see the `PADDLE_*_ORIGINS` settings in
+   [`frontend/README.md`](../frontend/README.md#billing).
+
+### Known gaps
+
+- **No reconciliation job yet.** Paddle recommends one, to repair state after a missed webhook. It
+  is planned for F13, and it must exist before live payments.
+- **No webhook source allowlist.** The endpoint accepts any caller that presents a valid signature.
+- **Webhook payloads are kept without a retention limit.** They hold Paddle ids and amounts.
+- **Only the sandbox is supported.** See [`docs/PADDLE_GO_LIVE.md`](../docs/PADDLE_GO_LIVE.md) for what live needs.
+
+Tests for this section are in `auth/tests/test_billing_*.py` (signature, configuration, webhooks
+including concurrent duplicates and a forged company, the simulated provider end to end, and the
+Paddle client against a mock transport) and in `auth/tests/test_seats_integration.py`.
+
 ## Layering
 
 The module follows these boundaries:
