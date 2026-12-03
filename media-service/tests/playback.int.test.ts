@@ -319,6 +319,16 @@ describe('recipient flow', () => {
     expect(blocked.body.code).toBe('too_many_attempts')
   })
 
+  it('a code used between reading it and trying it answers code_expired, not too_many_attempts', async () => {
+    const video = await readyVideo()
+    const slug = slugOf((await share(video.id)).body.shares[0].url)
+    await request(app).post(`/api/media/share/${slug}/code`)
+    const right = mailer.codeFor(RECIPIENT)!
+    const results = await Promise.all([1, 2, 3].map(() => request(app).post(`/api/media/share/${slug}/verify`).send({ code: right })))
+    expect(results.filter((r) => r.status === 200)).toHaveLength(1)
+    for (const r of results.filter((r) => r.status !== 200)) expect(r.body.code).toBe('code_expired')
+  })
+
   it('parallel wrong guesses cannot get past the attempt limit', async () => {
     const video = await readyVideo()
     const slug = slugOf((await share(video.id)).body.shares[0].url)

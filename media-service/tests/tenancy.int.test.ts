@@ -142,7 +142,8 @@ describe('lists and totals contain only the caller company', () => {
 
   it('a cursor from another company leaks nothing', async () => {
     const res = await call('get', `?cursor=${f.vA}`)
-    expect((res.body.items ?? []).map((v: { id: string }) => v.id)).not.toContain(f.vA)
+    expect(res.status).toBe(200)
+    expect((res.body.items as { id: string }[]).map((v) => v.id)).not.toContain(f.vA)
   })
 
   it('GET /usage counts only the caller company', async () => {

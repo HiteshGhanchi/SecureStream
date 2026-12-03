@@ -330,10 +330,16 @@ export function recipientRoutes(deps: SharingDeps): Router {
     // check made before any of them is counted.
     const reserved = await db.$queryRaw<{ attempts: number }[]>`
       UPDATE share_codes SET attempts = attempts + 1
-      WHERE id = ${current.id}::uuid AND consumed_at IS NULL AND attempts < ${config.SHARE_CODE_MAX_ATTEMPTS}
+      WHERE id = ${current.id}::uuid AND consumed_at IS NULL AND expires_at > now()
+        AND attempts < ${config.SHARE_CODE_MAX_ATTEMPTS}
       RETURNING attempts`
     const attempts = reserved[0]?.attempts
     if (attempts === undefined) {
+      // Used or expired since it was read (a parallel request with the right code), or out of tries.
+      const now = await db.shareCode.findUnique({ where: { id: current.id }, select: { consumedAt: true, expiresAt: true } })
+      if (!now || now.consumedAt || now.expiresAt <= new Date()) {
+        throw new HttpError(400, 'code_expired', 'The code has already been used or has expired; ask for a new one')
+      }
       throw new HttpError(429, 'too_many_attempts', 'Too many wrong codes; ask for a new one')
     }
     if (!tokens.codeMatches(link.id, code, current.codeHash)) {
