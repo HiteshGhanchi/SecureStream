@@ -2,9 +2,11 @@
 // the tables media owns; transcode minutes are a monthly counter. Quota checks for one company run
 // one at a time under a transaction-scoped advisory lock, so concurrent requests cannot together
 // exceed a limit.
-import type { Entitlements, Identity } from './auth.js'
+import { Router } from 'express'
+import { identityOf, type Entitlements, type Identity } from './auth.js'
 import type { Config } from './config.js'
 import { HttpError } from './errors.js'
+import type { Db } from './db.js'
 import type { Prisma } from './generated/prisma/client.js'
 
 type Tx = Prisma.TransactionClient
@@ -78,4 +80,31 @@ export function maxUploadBytes(entitlements: Entitlements | null, config: Config
     return { max: entitlements.max_upload_bytes, reason: 'plan' }
   }
   return { max: config.MAX_UPLOAD_BYTES, reason: 'global' }
+}
+
+/** GET /api/media/usage: the caller's company usage this month, next to its plan's limits. */
+export function usageRoutes(db: Db, config: Config): Router {
+  const router = Router()
+  router.get('/', async (req, res) => {
+    const identity = identityOf(req)
+    const now = new Date()
+    const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
+    const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1))
+    const [storage, transcodeSeconds, links] = await db.$transaction(async (tx) =>
+      Promise.all([
+        storageUsed(tx, identity.companyId, config, now),
+        transcodeSecondsThisMonth(tx, identity.companyId, now),
+        activeLinks(tx, identity.companyId, now),
+      ]),
+    )
+    res.json({
+      plan: identity.plan,
+      period: { start: start.toISOString(), end: end.toISOString() },
+      storage_bytes: Number(storage),
+      transcode_seconds: transcodeSeconds,
+      active_links: links,
+      limits: identity.entitlements,
+    })
+  })
+  return router
 }

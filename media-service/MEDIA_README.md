@@ -27,6 +27,7 @@ All routes need `Authorization: Bearer <access token>`. Errors are
 | `GET /api/media/videos/:id/shares` | Links with status, views and progress | the uploader, owner, admin |
 | `DELETE /api/media/videos/:id/shares/:shareId` | Revoke a link (idempotent) | the uploader, owner, admin |
 | `GET /api/media/videos/:id/views` | Every playback: who, when, how far, completed | the uploader, owner, admin |
+| `GET /api/media/usage` | This month's usage (storage, processing seconds, active links) and the plan's limits | everyone in the company |
 
 Public (no access token; the gateway lets these subtrees through, rate-limited per IP):
 
@@ -70,6 +71,22 @@ A ready video also has `renditions` (`[{name, width, height}]`, highest first) a
 `thumbnail_url` / `poster_url`: presigned GET URLs valid for `IMAGE_URL_TTL_SECONDS` (1 hour),
 signed fresh in every response. Storage keys are never returned; playlists are served by the
 playback endpoint (F7).
+
+### Plan limits (F10)
+
+The limits come from the access token's `ent` claim ([ADR 0010](../docs/adr/0010-billing-entitlements-and-paddle.md));
+`null` means unlimited. A token without the claim (issued before F10) gets only the global limits.
+
+| Limit | Checked at | Measured as | Answer |
+|---|---|---|---|
+| Upload size | upload start | the declared size, against the plan's maximum (never above `MAX_UPLOAD_BYTES`, 5 GB) | `413 too_large`, `details.reason` `plan` or `global` |
+| Storage | upload start | sum of uploaded source files; unfinished uploads reserve their size until their upload link has expired | `403 plan_limit_reached`, `details.limit: storage` |
+| Processing minutes | upload start | `usage_months`, added once per `video.ready`, per UTC month; deleting a video does not give minutes back. A soft cap: uploads already started still finish | `403 plan_limit_reached`, `details.limit: transcode_minutes` |
+| Active share links | share creation | links not revoked, not expired, view limit not reached; a batch over the limit is refused whole | `403 plan_limit_reached`, `details.limit: active_links` |
+
+Checks and the rows they create run under a per-company advisory lock, so concurrent requests cannot
+together exceed a limit. After a downgrade nothing is removed: existing videos and links keep working;
+only new uploads and links are refused.
 
 ## Playback
 

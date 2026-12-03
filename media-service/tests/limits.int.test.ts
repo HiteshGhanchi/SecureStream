@@ -174,3 +174,33 @@ describe('active share links', () => {
     expect((await share(two, ours.id, ['a@x.com', 'b@x.com'])).status).toBe(201)
   })
 })
+
+describe('usage endpoint', () => {
+  it('needs a token', async () => {
+    expect((await request(app).get('/api/media/usage')).status).toBe(401)
+  })
+
+  it('reports this month’s usage of the caller’s company only, with the plan limits', async () => {
+    const plan = { ...alice, ent: { storage_bytes: 10_000 } }
+    await startUpload(plan, 4_000)
+    await startUpload({ ...mallory, ent: { storage_bytes: 10_000 } }, 9_000)
+    const month = new Date(`${new Date().toISOString().slice(0, 7)}-01T00:00:00Z`)
+    await db.usageMonth.create({ data: { companyId: 1, month, transcodeSeconds: 75n } })
+
+    const res = await request(app).get('/api/media/usage').set(await bearer(plan))
+    expect(res.status).toBe(200)
+    expect(res.body).toMatchObject({
+      plan: 'free',
+      storage_bytes: 4_000,
+      transcode_seconds: 75,
+      active_links: 0,
+      limits: { storage_bytes: 10_000, transcode_minutes: 60 },
+    })
+    expect(res.body.period.start).toBe(month.toISOString())
+  })
+
+  it('reports null limits for a token from before F10', async () => {
+    const res = await request(app).get('/api/media/usage').set(await bearer(alice))
+    expect(res.body.limits).toBeNull()
+  })
+})

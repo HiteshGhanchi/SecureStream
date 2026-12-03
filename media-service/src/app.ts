@@ -12,6 +12,7 @@ import { recipientRoutes, sharingRoutes } from './sharing.js'
 import type { Storage } from './storage.js'
 import type { Tokens } from './tokens.js'
 import { videoRoutes } from './videos/routes.js'
+import { usageRoutes } from './usage.js'
 
 export interface AppDeps {
   config: Config
@@ -80,6 +81,7 @@ export function createApp({ config, db, storage, verify, tokens, mailer }: AppDe
   app.use('/api/media/share', recipientRoutes(deps))
   // Everything else needs a valid access token (ADR 0002). Paths match the gateway prefix.
   app.use('/api/media/videos', requireAuth(verify), videoRoutes(db, storage, config), sharingRoutes(deps))
+  app.use('/api/media/usage', requireAuth(verify), usageRoutes(db, config))
 
   app.use(notFoundHandler)
   app.use(errorHandler)
