@@ -10,6 +10,7 @@ from starlette.responses import Response
 from app import metrics, security
 from app.core.config import settings
 from app.headers import SecurityHeadersMiddleware
+from app.limits import RequestLimitsMiddleware
 from app.observability import RequestContextMiddleware, configure_logging
 from app.proxy import build_client, error_response, forward_request
 from app.rate_limit import Limit, RateLimiter, anonymous_limits, identity_limits
@@ -53,6 +54,8 @@ app = FastAPI(
     title="SecureStream API Gateway", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 )
 
+# Size limits, inside CORS so the browser can read a 413 (and tell the user why).
+app.add_middleware(RequestLimitsMiddleware)
 # CORS answers preflight OPTIONS before routing and authentication (a preflight carries no token).
 # Origins are validated in config; this guards against a wildcard reaching a credentialed policy.
 if "*" in settings.cors_allowed_origins:

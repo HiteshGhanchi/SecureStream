@@ -81,6 +81,13 @@ class Settings(BaseSettings):
     # origin (validated at start-up); an empty list means no browser access (API clients only).
     cors_allowed_origins: list[str] = []
 
+    # Request limits (F12): over them the gateway answers 431, 414 and 413 without forwarding.
+    max_header_bytes: int = Field(default=16384, ge=1024)
+    max_url_bytes: int = Field(default=8192, ge=256)
+    max_body_bytes: int = Field(default=65536, ge=1024)
+    # Payment-provider webhooks carry whole subscription objects; auth caps them at the same size.
+    max_webhook_body_bytes: int = Field(default=262144, ge=1024)
+
     # Strict-Transport-Security on every response, in seconds; 0 (the default) sends none. Turn it on
     # only where the gateway is reached over https (the deploy round), as browsers ignore it over http.
     hsts_seconds: int = Field(default=0, ge=0)
