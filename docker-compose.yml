@@ -147,7 +147,7 @@ services:
   object-storage:
     security_opt: ["no-new-privileges:true"]
     # S3-compatible storage for dev (SeaweedFS; MinIO no longer publishes images).
-    # Buckets are private: only the dev identity in infra/seaweedfs/s3.json can read them.
+    # Buckets are private: only the per-service dev identities in infra/seaweedfs/s3.json can use them.
     # Browsers upload (presigned POST) and fetch segments (presigned GET) from the app's origin
     # only; without allowedOrigins SeaweedFS would answer CORS for any site.
     image: chrislusf/seaweedfs:4.53
@@ -389,8 +389,9 @@ services:
       KAFKA_BROKERS: kafka:9094
       AWS_REGION: us-east-1
       AWS_ENDPOINT: http://object-storage:8333
-      AWS_ACCESS_KEY_ID: dev-only-access-key
-      AWS_SECRET_ACCESS_KEY: dev-only-secret-key-do-not-use-in-prod
+      # Its own storage identity (infra/seaweedfs/s3.json): reads uploads, writes renditions, nothing else.
+      AWS_ACCESS_KEY_ID: dev-only-processor-access-key
+      AWS_SECRET_ACCESS_KEY: dev-only-processor-secret-key-do-not-use-in-prod
       S3_RAW_BUCKET: securestream-raw
       S3_HLS_BUCKET: securestream-media
       # Metrics, /health and /ready (F11), inside the compose network only.

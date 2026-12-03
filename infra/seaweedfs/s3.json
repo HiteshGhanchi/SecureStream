@@ -1,14 +1,36 @@
 {
   "identities": [
     {
-      "name": "securestream-dev",
+      "name": "media-service",
       "credentials": [
         {
           "accessKey": "dev-only-access-key",
           "secretKey": "dev-only-secret-key-do-not-use-in-prod"
         }
       ],
-      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+      "actions": [
+        "Read:securestream-raw",
+        "Write:securestream-raw",
+        "List:securestream-raw",
+        "Read:securestream-media",
+        "Write:securestream-media",
+        "List:securestream-media"
+      ]
+    },
+    {
+      "name": "video-processor",
+      "credentials": [
+        {
+          "accessKey": "dev-only-processor-access-key",
+          "secretKey": "dev-only-processor-secret-key-do-not-use-in-prod"
+        }
+      ],
+      "actions": [
+        "Read:securestream-raw",
+        "Read:securestream-media",
+        "Write:securestream-media",
+        "List:securestream-media"
+      ]
     }
   ]
 }
