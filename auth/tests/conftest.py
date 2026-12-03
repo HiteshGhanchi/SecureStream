@@ -23,6 +23,7 @@ os.environ.setdefault("JWT_PRIVATE_KEY_PATH", _write_test_signing_key())
 os.environ.setdefault("OIDC_REDIRECT_BASE_URL", "http://localhost:8000")
 os.environ.setdefault("SECRETS_KEKS", '{"test-1": "test-secret-kek-material-0123456789abcdef"}')
 os.environ.setdefault("SECRETS_ACTIVE_KEK", "test-1")
+os.environ.setdefault("BILLING_PROVIDER", "fake")
 os.environ.setdefault("PADDLE_WEBHOOK_SECRET", "test-secret-not-real-paddle-webhooks-0123")
 
 import pytest

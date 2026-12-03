@@ -135,3 +135,16 @@ async def test_outages_and_timeouts_are_retryable(reply):
     with pytest.raises(BillingProviderError) as caught:
         await paddle.cancel(subscription())
     assert caught.value.retryable is True
+
+
+async def test_a_paused_subscription_is_canceled_immediately():
+    paddle, sent = provider(httpx.Response(200, json={"data": {}}))
+    await paddle.cancel(subscription(), immediately=True)
+    assert sent.body == {"effective_from": "immediately"}
+
+
+async def test_resume_starts_billing_again_now():
+    paddle, sent = provider(httpx.Response(200, json={"data": {}}))
+    await paddle.resume(subscription())
+    assert (sent.requests[0].method, sent.requests[0].url.path) == ("POST", "/subscriptions/sub_123/resume")
+    assert sent.body == {"effective_from": "immediately"}

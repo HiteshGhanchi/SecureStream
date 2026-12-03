@@ -62,10 +62,12 @@ class Settings(BaseSettings):
     # CSRF: browser requests to cookie endpoints must come from one of these origins.
     csrf_trusted_origins: list[str] = ["http://localhost:5173", "http://localhost:8001"]
 
-    # Billing (F10, ADR 0010). "fake" simulates Paddle locally (signed webhooks, no network), so
-    # development and CI need no Paddle account. "paddle" talks to Paddle's sandbox: live payments
-    # are deliberately impossible this round (docs/PADDLE_GO_LIVE.md lists what going live needs).
-    billing_provider: Literal["fake", "paddle"] = "fake"
+    # Billing (F10, ADR 0010). "paddle" talks to Paddle's sandbox; live payments are deliberately
+    # impossible this round (docs/PADDLE_GO_LIVE.md lists what going live needs). "fake" simulates
+    # Paddle locally (signed webhooks, no network, and dev endpoints that complete a checkout
+    # without paying), so it must be chosen explicitly: dev compose and the tests do. A deployment
+    # that forgets the setting gets the real provider, which refuses to start without its keys.
+    billing_provider: Literal["fake", "paddle"] = "paddle"
     paddle_environment: Literal["sandbox"] = "sandbox"
     paddle_api_key: SecretStr | None = None
     # Publishable client-side token for Paddle.js (test_... in sandbox).

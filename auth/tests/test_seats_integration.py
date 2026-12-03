@@ -184,3 +184,19 @@ async def test_concurrent_invitations_cannot_both_take_the_last_seat(migrated_da
                 await cleanup.execute(delete(User).where(User.company_id == row.id))
                 await cleanup.execute(delete(Company).where(Company.id == row.id))
         await engine.dispose()
+
+
+async def test_a_magic_link_refused_for_lack_of_seats_still_works_once_one_is_free(client, db, mailer):
+    company, owner = await company_with(db, "retry-seats.com", members=3)
+    company_id = company.id  # the refusal rolls back, which expires loaded objects
+    await client.post("/auth/login-init", json={"email": "late@retry-seats.com"})
+    token = mailer.link_token("late@retry-seats.com")
+    refused = await client.post("/auth/magic-link/consume", json={"token": token})
+    assert refused.json()["detail"]["code"] == "seat_limit"
+
+    member = await db.scalar(
+        select(User).where(User.company_id == company_id, User.email == "m0@retry-seats.com")
+    )
+    member.is_active = False
+    await db.flush()
+    assert (await client.post("/auth/magic-link/consume", json={"token": token})).status_code == 200

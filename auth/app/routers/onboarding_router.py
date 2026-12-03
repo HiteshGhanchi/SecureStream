@@ -32,7 +32,11 @@ async def consume(body: MagicLinkConsumeRequest, db: AsyncSession = Depends(get_
     try:
         user = await consume_magic_link(db, body.token)
     except MagicLinkError as e:
-        await db.commit()  # the link is used up either way
+        if e.code == "seat_limit":
+            # Not the link's fault: keep it usable once an admin frees a seat.
+            await db.rollback()
+        else:
+            await db.commit()  # the link is used up
         raise HTTPException(status_code=400, detail={"code": e.code, "message": str(e)}) from e
     session = await start_session(db, user)
     await db.commit()

@@ -47,9 +47,11 @@ class BillingProvider(Protocol):
 
     async def change_plan(self, subscription: BillingSubscription, price_id: str) -> None: ...
 
-    async def cancel(self, subscription: BillingSubscription) -> None:
-        """Cancel at the end of the current billing period."""
+    async def cancel(self, subscription: BillingSubscription, *, immediately: bool = False) -> None:
+        """Cancel at the end of the current billing period, or now."""
         ...
+
+    async def resume(self, subscription: BillingSubscription) -> None: ...
 
     async def remove_scheduled_change(self, subscription: BillingSubscription) -> None: ...
 

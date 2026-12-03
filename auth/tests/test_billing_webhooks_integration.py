@@ -306,3 +306,36 @@ async def test_two_identical_deliveries_at_once_apply_once(migrated_database):
                 await cleanup.execute(delete(User).where(User.company_id == row.id))
                 await cleanup.execute(delete(Company).where(Company.id == row.id))
         await engine.dispose()
+
+
+async def test_a_price_we_do_not_sell_grants_nothing(client, db):
+    company, _, checkout = await company_with_checkout(db, "cheap-price-billing.com")
+    event = sub_event(company, checkout)
+    event["data"]["items"][0]["price"]["id"] = "pri_fake_discounted"  # right product, other price
+    assert await post(client, event) == "unmatched"
+    assert await plan_of(db, company) == "free"
+
+
+async def test_an_invoice_may_arrive_before_its_subscription(client, db):
+    company, _, checkout = await company_with_checkout(db, "early-invoice-billing.com")
+    data = fake_events.transaction(
+        transaction_id="txn_test0000000000000000000077",
+        subscription_id="sub_test0000000000000000000077",
+        customer_id="ctm_test0000000000000000000077",
+        company_id=company.id,
+        checkout_id=checkout.id,
+        plan="pro",
+        amount_cents=4900,
+    )
+    assert await post(client, fake_events.envelope("transaction.completed", data)) == "applied"
+    assert (
+        await post(client, sub_event(company, checkout, sub_id="sub_test0000000000000000000077")) == "applied"
+    )
+    assert await plan_of(db, company) == "pro"
+
+
+async def test_oversized_webhooks_are_refused_before_reading(client):
+    response = await client.post(
+        URL, content=b"x" * (256 * 1024 + 1), headers={"Paddle-Signature": "ts=1;h1=a"}
+    )
+    assert response.status_code == 413

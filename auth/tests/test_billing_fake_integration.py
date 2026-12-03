@@ -195,3 +195,51 @@ async def test_dev_endpoints_do_not_exist_with_a_real_provider(client, db, monke
         "/auth/billing/dev/simulate", json={"scenario": "past_due"}, headers=auth(owner)
     )
     assert response.status_code == 404
+
+
+async def test_a_paused_subscription_can_be_resumed_or_ended_now(client, db):
+    _, owner, _ = await company(db, "paused-billing.com")
+    await subscribe(client, owner)
+    await client.post("/auth/billing/dev/simulate", json={"scenario": "pause"}, headers=auth(owner))
+    paused = await state(client, owner)
+    assert (paused["plan"]["id"], paused["subscription"]["status"]) == ("free", "paused")
+    blocked = await client.post(
+        "/auth/billing/subscription/change", json={"plan": "business"}, headers=auth(owner)
+    )
+    assert blocked.json()["detail"]["code"] == "paused"
+
+    assert (await client.post("/auth/billing/subscription/resume", headers=auth(owner))).status_code == 202
+    assert (await state(client, owner))["plan"]["id"] == "pro"
+
+    await client.post("/auth/billing/dev/simulate", json={"scenario": "pause"}, headers=auth(owner))
+    # Paddle only cancels a paused subscription immediately; "Move to Free" does that.
+    assert (
+        await client.post("/auth/billing/subscription/change", json={"plan": "free"}, headers=auth(owner))
+    ).status_code == 202
+    ended = await state(client, owner)
+    assert ended["subscription"] is None and ended["plan"]["id"] == "free"
+    # Free to subscribe again.
+    assert (
+        await client.post("/auth/billing/checkout", json={"plan": "pro"}, headers=auth(owner))
+    ).status_code == 201
+
+
+async def test_cancel_works_while_a_payment_is_past_due(client, db):
+    _, owner, _ = await company(db, "pastdue-cancel-billing.com")
+    await subscribe(client, owner)
+    await client.post("/auth/billing/dev/simulate", json={"scenario": "past_due"}, headers=auth(owner))
+    assert (await client.post("/auth/billing/subscription/cancel", headers=auth(owner))).status_code == 202
+    assert (await state(client, owner))["subscription"]["scheduled_change"]["action"] == "cancel"
+
+
+async def test_choosing_another_plan_retires_the_older_open_checkout(client, db):
+    _, owner, _ = await company(db, "switch-checkout-billing.com")
+    pro = (await client.post("/auth/billing/checkout", json={"plan": "pro"}, headers=auth(owner))).json()
+    business = (
+        await client.post("/auth/billing/checkout", json={"plan": "business"}, headers=auth(owner))
+    ).json()
+    assert business["transaction_id"] != pro["transaction_id"]
+    stale = await client.post(
+        f"/auth/billing/dev/checkouts/{pro['transaction_id']}/complete", headers=auth(owner)
+    )
+    assert stale.status_code == 404

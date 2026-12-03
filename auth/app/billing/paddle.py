@@ -102,11 +102,20 @@ class PaddleProvider:
             "PATCH", f"/subscriptions/{subscription.provider_subscription_id}", self._items(price_id)
         )
 
-    async def cancel(self, subscription: BillingSubscription) -> None:
+    async def cancel(self, subscription: BillingSubscription, *, immediately: bool = False) -> None:
+        # Paused subscriptions can only be canceled immediately.
         await self._call(
             "POST",
             f"/subscriptions/{subscription.provider_subscription_id}/cancel",
-            {"effective_from": "next_billing_period"},
+            {"effective_from": "immediately" if immediately else "next_billing_period"},
+        )
+
+    async def resume(self, subscription: BillingSubscription) -> None:
+        # https://developer.paddle.com/api-reference/subscriptions/resume-subscription
+        await self._call(
+            "POST",
+            f"/subscriptions/{subscription.provider_subscription_id}/resume",
+            {"effective_from": "immediately"},
         )
 
     async def remove_scheduled_change(self, subscription: BillingSubscription) -> None:

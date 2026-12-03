@@ -26,8 +26,15 @@ def make(**overrides) -> Settings:
     return Settings(_env_file=None, **{**BASE, **overrides})  # type: ignore[call-arg]
 
 
+def test_the_real_provider_is_the_default_and_needs_its_keys(monkeypatch):
+    """Simulated billing completes checkouts without payment, so it is never the default."""
+    monkeypatch.delenv("BILLING_PROVIDER", raising=False)
+    with pytest.raises(ValidationError, match="PADDLE_API_KEY"):
+        make()
+
+
 def test_fake_provider_needs_no_paddle_account():
-    assert make().billing_provider == "fake"
+    assert make(billing_provider="fake").billing_provider == "fake"
 
 
 def test_complete_sandbox_settings_are_accepted():
@@ -53,4 +60,4 @@ def test_incomplete_or_live_paddle_settings_are_refused(change):
 
 def test_the_webhook_secret_must_be_long():
     with pytest.raises(ValidationError):
-        make(paddle_webhook_secret="short")
+        make(billing_provider="fake", paddle_webhook_secret="short")

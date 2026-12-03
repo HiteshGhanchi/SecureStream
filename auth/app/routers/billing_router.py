@@ -43,9 +43,17 @@ async def paddle_webhook(request: Request, db: AsyncSession = Depends(get_db)) -
     The signature covers the raw body, so it is checked before anything is parsed. Nothing is
     stored for a bad signature. Duplicates and stale events answer 200, so they are not retried.
     """
-    raw = await request.body()
-    if len(raw) > MAX_WEBHOOK_BYTES:
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_WEBHOOK_BYTES:
         raise HTTPException(status_code=413, detail="Payload too large")
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():  # stop reading at the cap, whatever the headers say
+        size += len(chunk)
+        if size > MAX_WEBHOOK_BYTES:
+            raise HTTPException(status_code=413, detail="Payload too large")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
     try:
         verify_paddle_signature(
             raw,
@@ -188,6 +196,15 @@ async def cancel(current: CurrentUser = Depends(require_admin), db: AsyncSession
 async def keep(current: CurrentUser = Depends(require_admin), db: AsyncSession = Depends(get_db)) -> dict:
     try:
         await billing_service.keep(db, get_provider(), current.company.id)
+    except (BillingError, BillingProviderError) as e:
+        _raise(e)
+    return {"status": "pending"}
+
+
+@router.post("/subscription/resume", status_code=202)
+async def resume(current: CurrentUser = Depends(require_admin), db: AsyncSession = Depends(get_db)) -> dict:
+    try:
+        await billing_service.resume(db, get_provider(), current.company.id)
     except (BillingError, BillingProviderError) as e:
         _raise(e)
     return {"status": "pending"}

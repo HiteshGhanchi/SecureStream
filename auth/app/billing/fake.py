@@ -143,7 +143,12 @@ class FakeProvider:
         plan = plan_of_price(price_id)
         await self.sender.send(self._subscription_event(subscription, "subscription.updated", plan=plan))
 
-    async def cancel(self, subscription: BillingSubscription) -> None:
+    async def cancel(self, subscription: BillingSubscription, *, immediately: bool = False) -> None:
+        if immediately:
+            await self.sender.send(
+                self._subscription_event(subscription, "subscription.canceled", status="canceled")
+            )
+            return
         ends = subscription.current_period_ends_at or datetime.now(UTC) + timedelta(days=30)
         change = {
             "action": "cancel",
@@ -152,6 +157,11 @@ class FakeProvider:
         }
         await self.sender.send(
             self._subscription_event(subscription, "subscription.updated", scheduled_change=change)
+        )
+
+    async def resume(self, subscription: BillingSubscription) -> None:
+        await self.sender.send(
+            self._subscription_event(subscription, "subscription.resumed", status="active")
         )
 
     async def remove_scheduled_change(self, subscription: BillingSubscription) -> None:

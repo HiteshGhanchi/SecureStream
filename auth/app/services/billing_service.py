@@ -46,14 +46,27 @@ ENTITLED_STATUSES = ("trialing", "active", "past_due")
 FAKE_PRODUCT_PREFIX = "pro_fake_"
 
 
-def plan_for_product(product_id: str) -> str | None:
-    """Which plan a provider product sells (products are stable; prices change)."""
-    if product_id in settings.paddle_product_ids:
-        return settings.paddle_product_ids[product_id]
-    if settings.billing_provider == "fake" and product_id.startswith(FAKE_PRODUCT_PREFIX):
-        plan = product_id.removeprefix(FAKE_PRODUCT_PREFIX)
-        return plan if plan in ("pro", "business") else None
-    return None
+def plan_for_item(price_id: str, product_id: str) -> str | None:
+    """Which plan a subscription item grants: the product decides the plan (products are stable),
+    and the price must be one we sell, so a buyer cannot pick a cheaper or archived price of the
+    same product in their own Paddle.js checkout."""
+    if settings.billing_provider == "fake":
+        plan = (
+            product_id.removeprefix(FAKE_PRODUCT_PREFIX)
+            if product_id.startswith(FAKE_PRODUCT_PREFIX)
+            else None
+        )
+        return plan if plan in ("pro", "business") and price_id == f"pri_fake_{plan}" else None
+    plan = settings.paddle_product_ids.get(product_id)
+    if plan is None or settings.paddle_price_ids.get(plan) != price_id:
+        return None
+    return plan
+
+
+async def _lock_company(db: AsyncSession, company_id: int) -> None:
+    """Serialise billing changes for one company until the transaction ends (the same row lock the
+    seat check uses): concurrent webhooks and checkouts see each other's effects."""
+    await db.execute(select(Company.id).where(Company.id == company_id).with_for_update())
 
 
 async def _store_event(db: AsyncSession, envelope: WebhookEnvelope, payload: dict[str, Any]) -> int | None:
@@ -109,26 +122,41 @@ async def _apply_subscription(db: AsyncSession, envelope: WebhookEnvelope) -> tu
     snapshot = SubscriptionSnapshot.model_validate(envelope.data)
     if snapshot.status not in SUBSCRIPTION_STATUSES:
         return "ignored", None
-    plan = plan_for_product(snapshot.items[0].price.product_id)
+    item = snapshot.items[0].price
+    plan = plan_for_item(item.id, item.product_id)
     if plan is None:
-        logger.warning("Subscription %s sells an unknown product", snapshot.id)
+        logger.warning("Subscription %s has a price we do not sell: %s", snapshot.id, item.id)
         return "unmatched", None
 
+    # Find the company, lock it, then (re)read the subscription: concurrent events for one company,
+    # including two first events for a new subscription, are applied one after another.
+    company_id_known = await db.scalar(
+        select(BillingSubscription.company_id).where(
+            BillingSubscription.provider_subscription_id == snapshot.id
+        )
+    )
+    found = (
+        company_id_known
+        if company_id_known is not None
+        else await _company_from_checkout(db, snapshot.custom_data)
+    )
+    if found is None:
+        return "unmatched", None
+    company_id = found
+    await _lock_company(db, company_id)
     existing = await db.scalar(
         select(BillingSubscription)
         .where(BillingSubscription.provider_subscription_id == snapshot.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if existing is not None:
-        company_id = existing.company_id
+        if existing.company_id != company_id:
+            return "unmatched", None
         if envelope.occurred_at < existing.last_event_at:
             return "stale", company_id
         subscription = existing
     else:
-        found = await _company_from_checkout(db, snapshot.custom_data)
-        if found is None:
-            return "unmatched", None
-        company_id = found
         subscription = BillingSubscription(
             company_id=company_id, provider=PROVIDER, provider_subscription_id=snapshot.id
         )
@@ -300,6 +328,8 @@ async def create_checkout(
     db: AsyncSession, provider: Any, price_id: str, company: Company, user_id: int, plan: str
 ) -> BillingCheckout:
     _require_paid_plan(plan)
+    # Two admins or two tabs at once: one checkout at a time per company.
+    await _lock_company(db, company.id)
     if await live_subscriptions(db, company.id):
         raise BillingError(
             409, "already_subscribed", "You already have a subscription; change its plan instead"
@@ -316,6 +346,15 @@ async def create_checkout(
     )
     if recent is not None:
         return recent
+    # A different plan chosen meanwhile: the older open checkouts are no longer offered. (One that
+    # is still paid at the provider creates a second subscription, which the billing page reports.)
+    stale = await db.scalars(
+        select(BillingCheckout).where(
+            BillingCheckout.company_id == company.id, BillingCheckout.status == "open"
+        )
+    )
+    for old in stale:
+        old.status = "expired"
     checkout = BillingCheckout(
         id=str(uuid.uuid4()), company_id=company.id, created_by=user_id, plan_id=plan, provider=provider.name
     )
@@ -338,14 +377,16 @@ async def _changeable(db: AsyncSession, company_id: int) -> BillingSubscription:
         raise BillingError(404, "no_subscription", "There is no subscription to change")
     if sub.status == "past_due":
         raise BillingError(409, "past_due", "Update the payment method before changing the plan")
+    if sub.status == "paused":
+        raise BillingError(409, "paused", "Resume the subscription before changing the plan")
     return sub
 
 
 async def change_plan(db: AsyncSession, provider: Any, price_id: str, company_id: int, plan: str) -> None:
-    sub = await _changeable(db, company_id)
     if plan == "free":
-        await provider.cancel(sub)
+        await cancel(db, provider, company_id)
         return
+    sub = await _changeable(db, company_id)
     _require_paid_plan(plan)
     if sub.scheduled_change_action:
         raise BillingError(409, "scheduled_change", "Keep your plan first: a cancellation is scheduled")
@@ -360,10 +401,21 @@ async def preview_change(db: AsyncSession, provider: Any, price_id: str, company
 
 
 async def cancel(db: AsyncSession, provider: Any, company_id: int) -> None:
-    sub = await _changeable(db, company_id)
+    """At the end of the period; a paused subscription can only end now (Paddle's rule). Allowed
+    while a payment is past due."""
+    sub = await current_subscription(db, company_id)
+    if sub is None:
+        raise BillingError(404, "no_subscription", "There is no subscription to cancel")
     if sub.scheduled_change_action == "cancel":
         return
-    await provider.cancel(sub)
+    await provider.cancel(sub, immediately=sub.status == "paused")
+
+
+async def resume(db: AsyncSession, provider: Any, company_id: int) -> None:
+    sub = await current_subscription(db, company_id)
+    if sub is None or sub.status != "paused":
+        raise BillingError(409, "not_paused", "The subscription is not paused")
+    await provider.resume(sub)
 
 
 async def keep(db: AsyncSession, provider: Any, company_id: int) -> None:
@@ -400,8 +452,10 @@ async def portal(db: AsyncSession, provider: Any, company_id: int) -> Any:
     customer = await _customer_id(db, company_id)
     if customer is None:
         raise BillingError(404, "no_customer", "There is no billing account yet")
-    subs = [s.provider_subscription_id for s in await live_subscriptions(db, company_id)]
-    return await provider.portal_links(customer, subs)
+    live = await live_subscriptions(db, company_id)
+    # The provider's "update payment method" link is for the first one: the past-due one, if any.
+    live.sort(key=lambda s: s.status != "past_due")
+    return await provider.portal_links(customer, [s.provider_subscription_id for s in live])
 
 
 def invoice_view(row: BillingTransaction) -> dict[str, Any]:
