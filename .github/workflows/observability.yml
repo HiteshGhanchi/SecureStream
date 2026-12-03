@@ -1,0 +1,36 @@
+name: observability
+
+# Checks the Prometheus config, the alert rules (with their unit tests) and the Grafana dashboard.
+on:
+  push:
+    branches: [main]
+    paths: ["infra/observability/**", ".github/workflows/observability.yml"]
+  pull_request:
+    paths: ["infra/observability/**", ".github/workflows/observability.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: observability-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Prometheus config and rules
+        run: |
+          docker run --rm -v "$PWD/infra/observability/prometheus:/etc/prometheus:ro" \
+            --entrypoint promtool prom/prometheus:v3.16.0 check config /etc/prometheus/prometheus.yml
+
+      - name: Alert rule tests
+        run: |
+          docker run --rm -v "$PWD/infra/observability/prometheus:/etc/prometheus:ro" -w /etc/prometheus \
+            --entrypoint promtool prom/prometheus:v3.16.0 test rules alerts.test.yml
+
+      - name: Dashboard is valid JSON
+        run: python3 -m json.tool infra/observability/grafana/dashboards/securestream-overview.json > /dev/null

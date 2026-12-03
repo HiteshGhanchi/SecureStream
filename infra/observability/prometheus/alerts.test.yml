@@ -1,0 +1,58 @@
+# promtool test rules alerts.test.yml (run in CI by .github/workflows/observability.yml).
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'up{job="auth", instance="auth:9464"}'
+        values: "1 1 0 0 0 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: TargetDown
+        exp_alerts: []
+      - eval_time: 2m45s
+        alertname: TargetDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: auth, instance: "auth:9464" }
+            exp_annotations: { summary: "auth is not answering metrics scrapes" }
+
+  - interval: 1m
+    input_series:
+      - series: 'securestream_outbox_oldest_unpublished_age_seconds{job="media-worker"}'
+        values: "0 30 90 150 210 270 330 390 450"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: OutboxStuck
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: OutboxStuck
+        exp_alerts:
+          - exp_labels: { severity: critical, job: media-worker }
+            exp_annotations: { summary: "Outbox events older than a minute are not reaching Kafka" }
+
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="media-service", status_class="2xx"}'
+        values: "0+60x10"
+      - series: 'http_server_request_duration_seconds_count{job="media-service", status_class="5xx"}'
+        values: "0+30x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: High5xxRate
+        exp_alerts:
+          - exp_labels: { severity: critical, job: media-service }
+            exp_annotations: { summary: "media-service: more than 5% of requests fail with 5xx" }
+
+  - interval: 1m
+    input_series:
+      - series: 'securestream_rate_limit_fail_open_total{job="api-gateway"}'
+        values: "0 0 3 3"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: RateLimitFailingOpen
+        exp_alerts:
+          - exp_labels: { severity: warning, job: api-gateway }
+            exp_annotations: { summary: "Redis is unavailable: the gateway is not enforcing rate limits (ADR 0007)" }

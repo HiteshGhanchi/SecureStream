@@ -12,7 +12,7 @@ MEDIA_DB_PORT ?= 5433
 MEDIA_TEST_DB := postgresql://postgres:postgres@localhost:$(MEDIA_DB_PORT)/mediastream_test
 
 .DEFAULT_GOAL := help
-.PHONY: help setup up down reset logs ps test test-unit test-integration e2e lint fmt hooks
+.PHONY: help setup up down reset logs ps test test-unit test-integration e2e lint fmt hooks obs-up obs-check trace
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -30,10 +30,20 @@ up: ## Build and start the stack, wait until every service is healthy
 	@$(COMPOSE) ps --format 'table {{.Service}}\t{{.Status}}'
 
 down: ## Stop the stack (keeps data volumes)
-	$(COMPOSE) down
+	$(COMPOSE) --profile observability down
 
 reset: ## Stop the stack and delete its data volumes
-	$(COMPOSE) down -v
+	$(COMPOSE) --profile observability down -v
+
+obs-up: ## Start the stack plus Prometheus (127.0.0.1:9090) and Grafana (127.0.0.1:3000)
+	$(COMPOSE) --profile observability up -d --build --wait --wait-timeout 300
+	@$(COMPOSE) --profile observability ps --format 'table {{.Service}}\t{{.Status}}'
+
+obs-check: ## Check that Prometheus scrapes every service (needs make obs-up)
+	scripts/obs-check.sh
+
+trace: ## Every log line of one request, across services: make trace ID=<request id>
+	scripts/trace-request.sh "$(ID)"
 
 logs: ## Follow logs of all services
 	$(COMPOSE) logs -f

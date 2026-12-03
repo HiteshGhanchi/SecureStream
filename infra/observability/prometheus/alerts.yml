@@ -1,0 +1,75 @@
+# Alert rules (F11). No Alertmanager locally: firing alerts show on Prometheus's Alerts page.
+# What each one means and what to look at first: docs/OBSERVABILITY.md#alerts.
+groups:
+  - name: securestream
+    rules:
+      - alert: TargetDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} is not answering metrics scrapes"
+
+      - alert: High5xxRate
+        expr: |
+          (
+            sum by (job) (rate(http_server_request_duration_seconds_count{status_class="5xx"}[5m]))
+            / sum by (job) (rate(http_server_request_duration_seconds_count[5m]))
+          ) > 0.05
+          and sum by (job) (rate(http_server_request_duration_seconds_count[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }}: more than 5% of requests fail with 5xx"
+
+      - alert: GatewayLatencyHigh
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{job="api-gateway"}[5m]))
+          ) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Gateway p95 latency above 1s"
+
+      - alert: OutboxStuck
+        expr: securestream_outbox_oldest_unpublished_age_seconds > 60
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Outbox events older than a minute are not reaching Kafka"
+
+      - alert: TranscodeBacklog
+        expr: |
+          max(securestream_kafka_consumer_lag{group="video-processor"}) > 10
+          or max(securestream_videos{status="uploaded"}) > 10
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 10 videos waiting for the processor"
+
+      - alert: TranscodeDeadLetters
+        expr: increase(securestream_transcode_jobs_total{outcome="dead_lettered"}[30m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A video failed after every retry and was dead-lettered"
+
+      - alert: RateLimitFailingOpen
+        expr: increase(securestream_rate_limit_fail_open_total[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis is unavailable: the gateway is not enforcing rate limits (ADR 0007)"
+
+      - alert: BillingWebhookProblems
+        expr: increase(securestream_billing_webhooks_total{outcome=~"invalid_signature|unmatched"}[1h]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Billing webhooks with a bad signature or no matching company"

@@ -1,0 +1,28 @@
+# Local Prometheus for the `observability` compose profile (F11, docs/OBSERVABILITY.md).
+# Every service serves metrics on port 9464 inside the compose network; none is published.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - alerts.yml
+
+scrape_configs:
+  - job_name: api-gateway
+    static_configs:
+      - targets: ["api-gateway:9464"]
+  - job_name: auth
+    static_configs:
+      - targets: ["auth:9464"]
+  - job_name: media-service
+    static_configs:
+      - targets: ["media-service:9464"]
+  - job_name: media-worker
+    static_configs:
+      - targets: ["media-worker:9464"]
+  - job_name: video-processor
+    static_configs:
+      - targets: ["video-processor:9464"]
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
