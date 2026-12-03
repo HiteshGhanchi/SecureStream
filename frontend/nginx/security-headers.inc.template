@@ -2,9 +2,13 @@
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 add_header X-Frame-Options "DENY" always;
-add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+# No payment=() (Paddle's checkout frame may need it) and no fullscreen limit (the player uses it).
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), usb=(), display-capture=(), browsing-topics=()" always;
+# same-origin-allow-popups, not same-origin: the Paddle checkout and billing portal open in popups.
+add_header Cross-Origin-Opener-Policy "same-origin-allow-popups" always;
+add_header Cross-Origin-Resource-Policy "same-origin" always;
 # The API and playlists come from the gateway, segments and images from object storage. Safari's
 # native HLS loads the playlist itself, so media-src needs the gateway too.
 # Paddle.js (billing checkout) loads from cdn.paddle.com and opens its checkout in a frame. Paddle
 # publishes no official list of origins, so they are settings (defaults in the Dockerfile).
-add_header Content-Security-Policy "default-src 'self'; script-src 'self' ${PADDLE_SCRIPT_ORIGINS}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${STORAGE_ORIGIN} ${PADDLE_IMG_ORIGINS}; media-src 'self' blob: ${API_ORIGIN} ${STORAGE_ORIGIN}; connect-src 'self' ${API_ORIGIN} ${STORAGE_ORIGIN} ${PADDLE_CONNECT_ORIGINS}; frame-src ${PADDLE_FRAME_ORIGINS}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+add_header Content-Security-Policy "default-src 'self'; script-src 'self' ${PADDLE_SCRIPT_ORIGINS}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${STORAGE_ORIGIN} ${PADDLE_IMG_ORIGINS}; media-src 'self' blob: ${API_ORIGIN} ${STORAGE_ORIGIN}; connect-src 'self' ${API_ORIGIN} ${STORAGE_ORIGIN} ${PADDLE_CONNECT_ORIGINS}; frame-src ${PADDLE_FRAME_ORIGINS}; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" always;
