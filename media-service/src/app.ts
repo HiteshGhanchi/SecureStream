@@ -35,7 +35,20 @@ export function createApp({ config, db, storage, verify, tokens, mailer, logger 
   const app = express()
 
   app.disable('x-powered-by')
-  app.use(helmet())
+  // The gateway sets the browser-facing headers (and drops these); the same policy here is defence
+  // for a request that reaches media-service directly. Responses are JSON, never documents. No HSTS:
+  // that belongs at the TLS edge.
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: { 'default-src': ["'none'"], 'frame-ancestors': ["'none'"] },
+      },
+      strictTransportSecurity: false,
+      crossOriginResourcePolicy: { policy: 'same-site' },
+      xFrameOptions: { action: 'deny' },
+    }),
+  )
   app.use(httpMetrics())
   app.use(
     pinoHttp({
