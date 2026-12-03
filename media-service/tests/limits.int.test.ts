@@ -63,9 +63,15 @@ describe('storage', () => {
     expect((await startUpload(small, 10_000)).status).toBe(201)
   })
 
-  it('stops counting unfinished uploads once their upload link has long expired', async () => {
+  it('keeps a slow unfinished upload reserved for a day, then stops counting it', async () => {
+    const slow = await startUpload(small, 10_000)
+    await db.video.update({ where: { id: slow.body.video.id }, data: { createdAt: new Date(Date.now() - 3 * 3600 * 1000) } })
+    expect((await startUpload(small, 1)).status).toBe(403) // 3 hours in, still reserved
+  })
+
+  it('stops counting unfinished uploads after a day', async () => {
     const res = await startUpload(small, 10_000)
-    const old = new Date(Date.now() - 2 * 3600 * 1000) // UPLOAD_URL_TTL_SECONDS is 3600
+    const old = new Date(Date.now() - 25 * 3600 * 1000) // reservations last a day
     await db.video.update({ where: { id: res.body.video.id }, data: { createdAt: old } })
     expect((await startUpload(small, 10_000)).status).toBe(201)
   })
@@ -165,6 +171,13 @@ describe('active share links', () => {
     const slug = String(created.body.shares[0].url).split('/s/')[1]
     const landing = await request(app).get(`/api/media/share/${slug}`)
     expect(landing.body.status).toBe('active')
+  })
+
+  it('cannot be exceeded by shares created at the same moment', async () => {
+    const video = await readyVideo()
+    const results = await Promise.all(['a', 'b', 'c', 'd'].map((n) => share(two, video.id, [`${n}@x.com`])))
+    expect(results.map((r) => r.status).sort()).toEqual([201, 201, 403, 403])
+    expect(await db.shareLink.count()).toBe(2)
   })
 
   it('counts only the caller’s company', async () => {

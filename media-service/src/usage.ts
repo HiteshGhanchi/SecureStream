@@ -19,13 +19,18 @@ export async function lockCompanyQuota(tx: Tx, companyId: number): Promise<void>
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(${QUOTA_LOCK_NAMESPACE}::int, ${companyId}::int)`
 }
 
+// How long an unfinished upload keeps its reservation. Storage checks a presigned POST's expiry
+// when the upload starts, so a large upload started just before expiry can run for hours after it.
+const RESERVATION_HOURS = 24
+
 /**
  * Bytes the company stores: the declared size of every uploaded source file. Unfinished uploads
- * count as reservations until their presigned POST has expired (plus a margin), so two uploads
- * started at once cannot both fit into the same free space. Renditions are not counted.
+ * count as reservations (at least a day, and never less than their upload link's lifetime), so two
+ * uploads started at once cannot both fit into the same free space. Renditions are not counted.
  */
 export async function storageUsed(tx: Tx, companyId: number, config: Config, now = new Date()): Promise<bigint> {
-  const staleBefore = new Date(now.getTime() - (config.UPLOAD_URL_TTL_SECONDS + 300) * 1000)
+  const reservationSeconds = Math.max(config.UPLOAD_URL_TTL_SECONDS + 300, RESERVATION_HOURS * 3600)
+  const staleBefore = new Date(now.getTime() - reservationSeconds * 1000)
   const result = await tx.video.aggregate({
     _sum: { sizeBytes: true },
     where: {
