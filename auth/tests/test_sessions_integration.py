@@ -6,6 +6,7 @@ from http.cookies import SimpleCookie
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
 
+import jwt
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
@@ -142,6 +143,25 @@ async def test_deactivated_user_cannot_refresh_and_session_is_revoked(db):
 
     await assert_unusable(db, value, "not active")
     assert (await stored(db, value)).revoked_at is not None
+
+
+async def test_sessions_carry_the_plan_limits_and_follow_plan_changes(db):
+    """`ent` comes from the company's plan, re-read at every refresh (ADR 0010)."""
+    user = await make_user(db, domain="planned.com")
+    session = await token_service.start_session(db, user)
+    claims = jwt.decode(session.access.token, options={"verify_signature": False})
+    assert claims["plan"] == "free"
+    assert claims["ent"]["transcode_minutes"] == 60
+    assert claims["ent"]["v"] == 1
+
+    company = await db.get(Company, user.company_id)
+    company.plan = "business"
+    await db.flush()
+    rotated = await token_service.rotate_refresh_token(db, session.refresh.value)
+    claims = jwt.decode(rotated.access.token, options={"verify_signature": False})
+    assert claims["plan"] == "business"
+    assert claims["ent"]["active_links"] is None
+    assert claims["ent"]["leak_tracing"] is True
 
 
 async def test_new_users_are_active_by_default(db):

@@ -147,6 +147,20 @@ def test_access_token_header_and_claims():
     assert claims["exp"] - claims["iat"] == settings.access_token_expire_minutes * 60 == access.expires_in
 
 
+def test_access_token_carries_entitlements_when_given():
+    ent = {
+        "v": 1,
+        "storage_bytes": None,
+        "transcode_minutes": 60,
+        "active_links": 10,
+        "max_upload_bytes": 1024,
+        "leak_tracing": False,
+    }
+    claims = verify_with_jwks(token_service.create_access_token(make_user(), "free", ent=ent).token)
+    assert claims["ent"] == ent
+    assert "ent" not in verify_with_jwks(token_service.create_access_token(make_user(), "free").token)
+
+
 def test_access_tokens_have_unique_ids():
     first = verify_with_jwks(token_service.create_access_token(make_user(), "free").token)
     second = verify_with_jwks(token_service.create_access_token(make_user(), "free").token)

@@ -171,7 +171,10 @@ See [ADR 0002](../docs/adr/0002-service-trust-and-token-signing.md) for the reas
 - Claims: `iss` (`JWT_ISSUER`), `aud` (`JWT_AUDIENCE`, a list of services), `sub` (user id as a
   string), `cid` (company id), `email` (display snapshot for media, ADR 0003), `role`, `plan`,
   `jti`, `iat`, `exp`.
-- `role` is `creator` and `plan` is `free` for everyone until roles (F8) and billing (F10) exist.
+- `ent` (F10): the company plan's limits that media-service enforces, `{v, storage_bytes,
+  transcode_minutes, active_links, max_upload_bytes, leak_tracing}`; `null` means unlimited.
+  `role`, `plan` and `ent` are read again at every refresh, so a plan change reaches every session
+  within one access-token lifetime ([ADR 0010](../docs/adr/0010-billing-entitlements-and-paddle.md)).
 - Lifetime `ACCESS_TOKEN_EXPIRE_MINUTES` (default 10). Not revocable; the short lifetime bounds
   how long a deactivated user keeps access.
 - Returned in the response body; the app keeps it in memory and sends `Authorization: Bearer`.

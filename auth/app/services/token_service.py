@@ -5,6 +5,7 @@ import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import jwt
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,11 +16,13 @@ from app.models.db_models import RefreshToken, User
 from app.repositories.repository import (
     add_refresh_token,
     get_company_by_id,
+    get_plan,
     get_refresh_token_by_hash,
     get_user_by_id,
     revoke_refresh_family,
     revoke_user_refresh_tokens,
 )
+from app.services.plans import entitlements
 
 # RFC 9068 media type: lets verifiers tell an access token from any other JWT we might sign.
 ACCESS_TOKEN_TYPE = "at+jwt"  # noqa: S105 (a media type, not a secret)
@@ -48,8 +51,11 @@ class Session:
     refresh: IssuedRefreshToken
 
 
-def create_access_token(user: User, plan: str, now: datetime | None = None) -> AccessToken:
-    """Role from the user, plan from their company (both re-read at every refresh)."""
+def create_access_token(
+    user: User, plan: str, now: datetime | None = None, ent: dict[str, Any] | None = None
+) -> AccessToken:
+    """Role from the user, plan and its limits (`ent`) from their company, all re-read at every
+    refresh, so a plan change reaches every session within one access-token lifetime (ADR 0010)."""
     now = now or datetime.now(UTC)
     lifetime = timedelta(minutes=settings.access_token_expire_minutes)
     payload = {
@@ -61,6 +67,7 @@ def create_access_token(user: User, plan: str, now: datetime | None = None) -> A
         "email": user.email,
         "role": str(user.role),
         "plan": plan,
+        **({"ent": ent} if ent is not None else {}),
         "jti": str(uuid.uuid4()),
         "iat": int(now.timestamp()),
         "exp": int((now + lifetime).timestamp()),
@@ -108,16 +115,20 @@ async def issue_refresh_token(
     return IssuedRefreshToken(value=value, expires_at=expires_at)
 
 
-async def _plan_of(db: AsyncSession, user: User) -> str:
+async def _entitlements_of(db: AsyncSession, user: User) -> tuple[str, dict[str, Any] | None]:
+    """The company's effective plan and the limits that go into the token."""
     company = await get_company_by_id(db, user.company_id)
-    return company.plan if company else "free"
+    plan_id = company.plan if company else "free"
+    plan = await get_plan(db, plan_id)
+    return plan_id, entitlements(plan) if plan else None
 
 
 async def start_session(db: AsyncSession, user: User) -> Session:
     """Tokens for a user who just signed in."""
     user.last_login_at = datetime.now(UTC)
     refresh = await issue_refresh_token(db, user.id)
-    return Session(user=user, access=create_access_token(user, await _plan_of(db, user)), refresh=refresh)
+    plan, ent = await _entitlements_of(db, user)
+    return Session(user=user, access=create_access_token(user, plan, ent=ent), refresh=refresh)
 
 
 async def rotate_refresh_token(db: AsyncSession, presented: str) -> Session:
@@ -145,9 +156,8 @@ async def rotate_refresh_token(db: AsyncSession, presented: str) -> Session:
 
     stored.used_at = now
     refresh = await issue_refresh_token(db, user.id, stored.family_id, stored.session_expires_at, now)
-    return Session(
-        user=user, access=create_access_token(user, await _plan_of(db, user), now), refresh=refresh
-    )
+    plan, ent = await _entitlements_of(db, user)
+    return Session(user=user, access=create_access_token(user, plan, now, ent=ent), refresh=refresh)
 
 
 async def logout(db: AsyncSession, presented: str, everywhere: bool = False) -> None:
