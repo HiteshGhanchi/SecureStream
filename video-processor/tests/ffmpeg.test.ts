@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { buildManifest } from '../src/job'
-import { PermanentError, probe, transcode } from '../src/media'
+import { parseProbe, PermanentError, probe, transcode } from '../src/media'
 import { listFiles } from '../src/storage'
 
 const ffmpeg = process.env['FFMPEG_PATH'] ?? 'ffmpeg'
@@ -44,6 +44,13 @@ describe.runIf(available)('with real FFmpeg', () => {
     return { probed, out, variants }
   }
 
+  // Our own HLS output is MPEG-TS, which probe() refuses as a source (INPUT_WHITELIST): read it directly.
+  const probeSegment = (file: string) =>
+    parseProbe(
+      execFileSync(ffprobe, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], { encoding: 'utf8' }),
+      3600,
+    )
+
   const segmentDurations = async (playlist: string) =>
     [...(await readFile(playlist, 'utf8')).matchAll(/#EXTINF:([\d.]+)/g)].map((m) => Number(m[1]))
 
@@ -76,7 +83,7 @@ describe.runIf(available)('with real FFmpeg', () => {
     expect(bandwidths[1]).toBeGreaterThan(bandwidths[2]!)
     expect(bandwidths[0]).toBeLessThanOrEqual((6000 + 128) * 1000 * 1.2)
 
-    const segment = await probe(ffprobe, path.join(out, '720p', 'seg_00001.ts'), 3600, signal)
+    const segment = probeSegment(path.join(out, '720p', 'seg_00001.ts'))
     expect([segment.width, segment.height, segment.hasAudio]).toEqual([1280, 720, true])
     const size = (file: string) =>
       execFileSync(ffprobe, ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', path.join(out, file)])
@@ -95,7 +102,7 @@ describe.runIf(available)('with real FFmpeg', () => {
   it('handles a tiny portrait source without audio', async () => {
     const { variants, out } = await transcodeClip(240, 320, 3, false)
     expect(variants.map((v) => `${v.name} ${v.width}x${v.height}`)).toEqual(['240p 240x320'])
-    const segment = await probe(ffprobe, path.join(out, '240p', 'seg_00000.ts'), 3600, signal)
+    const segment = probeSegment(path.join(out, '240p', 'seg_00000.ts'))
     expect([segment.width, segment.height, segment.hasAudio]).toEqual([240, 320, false])
   }, 120_000)
 
@@ -105,4 +112,25 @@ describe.runIf(available)('with real FFmpeg', () => {
     await writeFile(file, 'this is not a video')
     await expect(probe(ffprobe, file, 3600, signal)).rejects.toBeInstanceOf(PermanentError)
   })
+
+  it.each([
+    ['an HLS playlist', '#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:2,\nfile:///etc/hostname\n#EXT-X-ENDLIST\n'],
+    ['an ffconcat list', 'ffconcat version 1.0\nfile /etc/hostname\n'],
+  ])('refuses %s uploaded as the source, without opening what it names', async (_name, content) => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'hostile-'))
+    const file = path.join(dir, 'source')
+    await writeFile(file, content)
+    const err = await probe(ffprobe, file, 3600, signal).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(PermanentError)
+    expect((err as PermanentError).code).toBe('invalid_media')
+  })
+
+  it('still reads webm, mkv and mov sources', async () => {
+    const mp4 = await clip(320, 240, 1)
+    for (const [ext, codec] of [['webm', ['-c:v', 'libvpx-vp9', '-an']], ['mkv', ['-c', 'copy']], ['mov', ['-c', 'copy']]] as const) {
+      const out = mp4.replace(/\.mp4$/, `.${ext}`)
+      execFileSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-i', mp4, ...codec, out])
+      expect((await probe(ffprobe, out, 3600, signal)).width).toBe(320)
+    }
+  }, 120_000)
 })

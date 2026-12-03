@@ -33,8 +33,10 @@ class FakeStorage implements ProcessorStorage {
   downloads = 0
   uploaded: string[] = []
   downloadErrors: Error[] = []
-  async download(_key: string, destination: string) {
+  maxBytes: number[] = []
+  async download(_key: string, destination: string, maxBytes: number) {
     this.downloads++
+    this.maxBytes.push(maxBytes)
     const error = this.downloadErrors.shift()
     if (error) throw error
     await writeFile(destination, 'video bytes')
@@ -144,6 +146,7 @@ describe('handleUploaded', () => {
     expect(types()).toEqual(['video.processing', 'video.failed'])
     expect(published[1]!.event.data).toEqual({ video_id: VIDEO, code: 'invalid_media', reason: 'The file has no video stream' })
     expect(storage.downloads).toBe(1)
+    expect(storage.maxBytes).toEqual([1000]) // the size declared at upload
   })
 
   it('fails at once when the upload no longer exists', async () => {

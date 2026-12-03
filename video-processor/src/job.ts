@@ -58,7 +58,7 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 async function processOnce(event: UploadedEvent, deps: JobDeps, signal: AbortSignal): Promise<Rendition> {
-  const { video_id: videoId, raw_key: rawKey, hls_prefix: hlsPrefix } = event.data
+  const { video_id: videoId, raw_key: rawKey, hls_prefix: hlsPrefix, size_bytes: sizeBytes } = event.data
   const existing = await deps.storage.findRendition(hlsPrefix)
   if (existing) {
     deps.log.info('rendition already complete, republishing result', { video_id: videoId })
@@ -72,7 +72,7 @@ async function processOnce(event: UploadedEvent, deps: JobDeps, signal: AbortSig
     const output = path.join(workDir, 'hls')
     await mkdir(output)
 
-    await timed('download', () => deps.storage.download(rawKey, input))
+    await timed('download', () => deps.storage.download(rawKey, input, sizeBytes))
     const probed = await timed('probe', () => deps.media.probe(input, signal))
     const started = Date.now()
     const variants = await timed('transcode', () => deps.media.transcode(input, output, probed, signal))

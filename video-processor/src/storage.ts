@@ -5,7 +5,7 @@ import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client, S3Serv
 import fs from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
-import { Readable } from 'node:stream'
+import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { Config } from './config'
 import { MASTER_PLAYLIST, PermanentError, POSTER_NAME, THUMBNAIL_NAME } from './media'
@@ -29,12 +29,31 @@ export interface Rendition extends Manifest {
 }
 
 export interface ProcessorStorage {
-  download(rawKey: string, destination: string): Promise<void>
+  /** Fails (permanently) if the object is larger than maxBytes, the size declared at upload. */
+  download(rawKey: string, destination: string, maxBytes: number): Promise<void>
   findRendition(hlsPrefix: string): Promise<Rendition | null>
   uploadRendition(directory: string, hlsPrefix: string, manifest: Manifest): Promise<Rendition>
 }
 
 const UPLOAD_CONCURRENCY = 6
+
+/**
+ * Passes bytes through until more than maxBytes have gone by, then fails. Storage already enforces
+ * the declared size at upload; this keeps a larger object from filling the processor's disk.
+ */
+export function byteLimit(maxBytes: number): Transform {
+  let seen = 0
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      seen += chunk.length
+      if (seen > maxBytes) {
+        callback(new PermanentError('invalid_media', 'The stored file is larger than the upload declared'))
+        return
+      }
+      callback(null, chunk)
+    },
+  })
+}
 
 const CONTENT_TYPES: Record<string, string> = {
   '.m3u8': 'application/vnd.apple.mpegurl',
@@ -91,7 +110,7 @@ export function createS3Storage(config: Config): ProcessorStorage {
     )
 
   return {
-    async download(rawKey, destination) {
+    async download(rawKey, destination, maxBytes) {
       let body
       try {
         ;({ Body: body } = await s3.send(new GetObjectCommand({ Bucket: config.S3_RAW_BUCKET, Key: rawKey })))
@@ -100,7 +119,7 @@ export function createS3Storage(config: Config): ProcessorStorage {
         throw err
       }
       if (!(body instanceof Readable)) throw new Error('Storage returned no body for the raw video')
-      await pipeline(body, fs.createWriteStream(destination))
+      await pipeline(body, byteLimit(maxBytes), fs.createWriteStream(destination))
     },
 
     async findRendition(hlsPrefix) {

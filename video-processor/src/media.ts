@@ -69,6 +69,20 @@ export function run(
   })
 }
 
+/**
+ * Put before every -i: the source is read only as a local file, and only by the demuxers for the
+ * upload types media-service accepts (mp4 and QuickTime are "mov", webm and mkv are "matroska").
+ * Without this an uploaded HLS playlist or ffconcat file would make ffmpeg open other local files
+ * or URLs (F12).
+ */
+export const INPUT_WHITELIST = ['-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska']
+
+/** Caps on what a source may claim, so a crafted header cannot ask for absurd work. */
+export const MAX_DIMENSION = 8192
+export const MAX_PIXELS = 8192 * 4320
+export const MAX_STREAMS = 32
+export const MAX_FRAME_RATE = 240
+
 export interface ProbeResult {
   durationSeconds: number
   width: number
@@ -77,7 +91,13 @@ export interface ProbeResult {
 }
 
 interface ProbeJson {
-  streams?: { codec_type?: string; width?: number; height?: number; disposition?: { attached_pic?: number } }[]
+  streams?: {
+    codec_type?: string
+    width?: number
+    height?: number
+    r_frame_rate?: string
+    disposition?: { attached_pic?: number }
+  }[]
   format?: { duration?: string }
 }
 
@@ -90,9 +110,16 @@ export function parseProbe(json: string, maxDurationSeconds: number): ProbeResul
     throw new PermanentError('invalid_media', 'The file could not be read as a video')
   }
   const streams = data.streams ?? []
+  if (streams.length > MAX_STREAMS) throw new PermanentError('invalid_media', 'The file has too many streams')
   // Cover art in audio files shows up as a one-frame "video" stream; it is not a video.
   const video = streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic)
   if (!video?.width || !video.height) throw new PermanentError('invalid_media', 'The file has no video stream')
+  if (Math.max(video.width, video.height) > MAX_DIMENSION || video.width * video.height > MAX_PIXELS) {
+    throw new PermanentError('invalid_media', 'The video is larger than 8K')
+  }
+  if (frameRate(video.r_frame_rate) > MAX_FRAME_RATE) {
+    throw new PermanentError('invalid_media', `The video has more than ${MAX_FRAME_RATE} frames per second`)
+  }
   const duration = Number(data.format?.duration)
   if (!Number.isFinite(duration) || duration <= 0) throw new PermanentError('invalid_media', 'The video has no duration')
   if (duration > maxDurationSeconds) {
@@ -106,6 +133,14 @@ export function parseProbe(json: string, maxDurationSeconds: number): ProbeResul
   }
 }
 
+/** ffprobe's "30000/1001" as a number; 0 when absent or unreadable (the cap then does not apply). */
+function frameRate(value: string | undefined): number {
+  if (!value) return 0
+  const [num, den = '1'] = value.split('/')
+  const rate = Number(num) / Number(den)
+  return Number.isFinite(rate) ? rate : 0
+}
+
 export async function probe(
   ffprobe: string,
   file: string,
@@ -114,7 +149,7 @@ export async function probe(
 ): Promise<ProbeResult> {
   let json: string
   try {
-    json = await run(ffprobe, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], {
+    json = await run(ffprobe, [...INPUT_WHITELIST, '-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], {
       signal,
       timeoutMs: 60_000,
     })
@@ -199,7 +234,7 @@ export function transcodeArgs(
     ...variants.map((v, i) => `[${labels[i]}in]scale=${v.width}:${v.height}[${labels[i]}]`),
   ].join(';')
 
-  const args = ['-hide_banner', '-nostdin', '-y', '-i', input, '-filter_complex', filter]
+  const args = ['-hide_banner', '-nostdin', '-y', ...INPUT_WHITELIST, '-i', input, '-filter_complex', filter]
   for (const label of labels) args.push('-map', `[${label}]`)
   if (hasAudio) for (let i = 0; i < n; i++) args.push('-map', '0:a:0')
 
@@ -235,6 +270,7 @@ export function imageArgs(input: string, outputDir: string, durationSeconds: num
   return [
     '-hide_banner', '-nostdin', '-y',
     '-ss', String(posterTime(durationSeconds)),
+    ...INPUT_WHITELIST,
     '-i', input,
     '-filter_complex', "[0:v]split=2[p][t];[p]scale=-2:'trunc(min(720,ih)/2)*2'[poster];[t]scale=320:-2[thumb]",
     '-map', '[poster]', '-frames:v', '1', '-q:v', '3', path.join(outputDir, POSTER_NAME),

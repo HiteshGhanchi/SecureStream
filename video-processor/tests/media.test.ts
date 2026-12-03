@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   AbortedError,
   imageArgs,
+  INPUT_WHITELIST,
   parseMasterPlaylist,
   parseProbe,
   PermanentError,
@@ -34,6 +35,10 @@ describe('parseProbe', () => {
     ['zero duration', probeJson({ format: { duration: '0' } }), 'invalid_media'],
     ['too long', probeJson({ format: { duration: '3601' } }), 'too_long'],
     ['not JSON', 'garbage', 'invalid_media'],
+    ['wider than 8K', probeJson({ streams: [{ codec_type: 'video', width: 8200, height: 100 }] }), 'invalid_media'],
+    ['more pixels than 8K', probeJson({ streams: [{ codec_type: 'video', width: 8192, height: 8192 }] }), 'invalid_media'],
+    ['too many streams', probeJson({ streams: [{ codec_type: 'video', width: 640, height: 360 }, ...Array(32).fill({ codec_type: 'audio' })] }), 'invalid_media'],
+    ['over 240 fps', probeJson({ streams: [{ codec_type: 'video', width: 640, height: 360, r_frame_rate: '1000/1' }] }), 'invalid_media'],
   ])('rejects %s permanently', (_name, json, code) => {
     try {
       parseProbe(json, 3600)
@@ -79,10 +84,27 @@ describe('selectVariants', () => {
   })
 })
 
+describe('parseProbe limits', () => {
+  it('accepts 8K at 60 fps and an NTSC rate', () => {
+    const uhd = probeJson({ streams: [{ codec_type: 'video', width: 7680, height: 4320, r_frame_rate: '60/1' }] })
+    expect(parseProbe(uhd, 3600).width).toBe(7680)
+    const ntsc = probeJson({ streams: [{ codec_type: 'video', width: 1920, height: 1080, r_frame_rate: '30000/1001' }] })
+    expect(parseProbe(ntsc, 3600).height).toBe(1080)
+  })
+})
+
 describe('transcodeArgs', () => {
   const variants = selectVariants(1920, 1080)
   const args = transcodeArgs('/tmp/in', '/tmp/out', variants, true, { segmentSeconds: 4, threads: 2 })
   const after = (flag: string) => args[args.indexOf(flag) + 1]
+
+  it('reads the source only as a local mp4, mov, webm or mkv file', () => {
+    const i = args.indexOf('-i')
+    expect(args.slice(i - INPUT_WHITELIST.length, i)).toEqual(INPUT_WHITELIST)
+    const images = imageArgs('/in', '/out', 100)
+    const j = images.indexOf('-i')
+    expect(images.slice(j - INPUT_WHITELIST.length, j)).toEqual(INPUT_WHITELIST)
+  })
 
   it('scales each rendition from one decoded source', () => {
     expect(after('-filter_complex')).toBe(
