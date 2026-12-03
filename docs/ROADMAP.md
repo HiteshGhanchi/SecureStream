@@ -4,7 +4,7 @@ This file is the single source of truth for what we are building, in what order,
 and how we work. Anyone who clones the repo (on any machine, human or tool) should
 be able to pick up the next feature from here without any other context.
 
-Last updated: 2026-12-03 (F0 to F10 done; F7b deferred).
+Last updated: 2026-12-03 (F0 to F11 done; F7b deferred).
 
 ---
 
@@ -64,6 +64,7 @@ Decisions behind this are in [`docs/adr/`](adr/):
 | [0008](adr/0008-onboarding-and-tenancy.md) | Self-serve signup by magic link, DNS domain ownership, join on verified domains, invitations as pre-created accounts |
 | [0009](adr/0009-frontend-app.md) | Frontend: static SPA calling the gateway directly; access token in memory, refresh token in a rotating httpOnly cookie; watermark drawn by the page |
 | [0010](adr/0010-billing-entitlements-and-paddle.md) | Plan limits in the access token (`ent`), enforced in media-service; seats in auth; Paddle over REST in sandbox, webhooks as the only source of billing state; simulated provider in dev and tests (amends 0006) |
+| [0011](adr/0011-observability.md) | Request ids in logs, responses, the outbox and a Kafka header; Prometheus metrics on an unpublished port with no tenant labels; tracing deferred; Prometheus and Grafana under a compose profile |
 
 ## 3. Feature plan
 
@@ -85,8 +86,8 @@ Do them in this order; the "needs" column is the hard dependency.
 | F8 | Roles, onboarding, admin | F3a | **Done** |
 | F9 | Frontend (product UI) | F7, F8 | **Done** |
 | F10 | Billing with Paddle (sandbox) | F8, F9 | **Done** |
-| F11 | Observability | F5 | **Next** |
-| F12 | Security hardening | all | |
+| F11 | Observability | F5 | **Done** |
+| F12 | Security hardening | all | **Next** |
 | F13 | Production readiness (still local) | all | |
 
 ### F0. Repo foundation (done)
@@ -324,6 +325,8 @@ Request ids end to end, structured logs everywhere, Prometheus metrics (per-rout
 rate/latency, transcode queue depth and duration, failures), OpenTelemetry tracing
 only if it fits cleanly, optional Grafana dashboard in compose.
 
+Done (details in [`docs/OBSERVABILITY.md`](OBSERVABILITY.md), decisions in [ADR 0011](adr/0011-observability.md)). Every service writes JSON lines, and every request has an id that is returned in the `X-Request-Id` header and in error bodies. The id is stored with each outbox row, sent as the Kafka header `request-id`, copied onto the processor's events and logged by media-worker, so `make trace ID=<id>` shows one upload across all services. Each service serves Prometheus metrics on port 9464, which is never published or routed by the gateway. The HTTP histogram has the same name and labels in all three HTTP services, and a test in each service checks that no metric uses an identifying label. Prometheus and Grafana run under the `observability` profile (`make obs-up`): one dashboard, nine alert rules (five with unit tests), and CI checks the config, the rules and the dashboard. The compose smoke test also checks every scrape target, a ready transcode job and the request-id trail. Differences from the plan: no OpenTelemetry tracing (its instrumentation for the Kafka client is missing and a collector adds hundreds of MB; the request-id and `traceparent` seams are in place, see ADR 0011), and no Alertmanager. Found and fixed on the way: gateway logs contained playback tokens, and unhandled errors in auth and the gateway answered without a request id. Verified: one upload's request id appears in the gateway, media-service, video-processor and media-worker logs. Numbers: tests are auth 222, gateway 98, media-service 51 unit and 96 integration, video-processor 50, frontend 41 unit and 3 Playwright end-to-end. Memory with the profile (docker stats, 2026-12-03, after one end-to-end run): Prometheus 42 MiB and Grafana 281 MiB, about 320 MiB together. The app services that serve metrics use 67 to 114 MiB each.
+
 ### F12. Security hardening
 Security headers, strict CORS, input limits, dependency scanning in CI, non-root
 minimal images, `docs/THREAT_MODEL.md` (assets, trust boundaries, top threats,
@@ -388,6 +391,7 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
 - [x] Redis down → every request 500.
 - [x] Single upstream; downstream identity-header trust model (replaced by ADR 0002).
 - [x] Duplicate `date`/`server` response headers.
+- [x] **Gateway logs contained playback tokens** (uvicorn access log and the relay warning) (F11).
 
 ### media-service / StreamFlow backend (F2 where marked, rest F4; the old backend is deleted)
 - [x] Full bearer token written to logs (`middleware/auth.ts`) (F2).

@@ -147,6 +147,9 @@ Prisma schema in [`prisma/schema.prisma`](prisma/schema.prisma), migrations in `
 - `outbox`: events written in the same transaction as the change ([ADR 0004](../docs/adr/0004-event-pipeline-outbox-and-kafka.md)).
   Envelope fields `id, type, version, company_id (companyId), occurred_at, data`; `key` is the
   video id (Kafka message key). `published_at` is set when the worker has published the row.
+  `request_id` (`VARCHAR(128)`, F11) is the `X-Request-Id` of the request that wrote the row, or null.
+  It is not part of the envelope: the relay sends it as the `request-id` Kafka header
+  ([ADR 0011](../docs/adr/0011-observability.md)).
 - `processed_events`: ids of events from the processor already applied (deduplication).
 - `share_links`, `share_codes`, `playback_sessions`: share links, one-time codes (hash only),
   and playback sessions. All carry `company_id`, and all are deleted with their video.
@@ -169,7 +172,9 @@ Every query filters by the caller's `company_id`. Search escapes `%`, `_` and `\
   `RELAY_BATCH_SIZE`), publishes them with an idempotent producer (`acks=all`) to the topic named
   by their type, then marks them published in the same transaction. At least once, in order per
   video (run one relay; a second one is safe but can interleave a video's events). Polls every
-  `RELAY_POLL_INTERVAL_MS` when idle, backs off up to 30 s on errors.
+  `RELAY_POLL_INTERVAL_MS` when idle, backs off up to 30 s on errors. Each message carries the Kafka
+  headers `event-id`, `event-type`, `event-version`, and `request-id` when the row has one (rows
+  written before F11 have none).
 - **Results consumer** (group `media-service`; `video.processing`, `video.ready`, `video.failed`).
   Each event is applied in one transaction with its id inserted into `processed_events`, so a
   redelivered event changes nothing. Only the video of the company named in the envelope is
@@ -180,6 +185,35 @@ Every query filters by the caller's `company_id`. Search escapes `%`, `_` and `\
   are logged and skipped; database or storage errors make the event be delivered again.
 
 Published outbox rows and processed ids older than `EVENT_RETENTION_DAYS` are pruned hourly.
+
+The worker serves `/health` and `/ready` on `METRICS_PORT` (see Operations). `/ready` is true once
+the producer and the consumer are connected, and false while the worker shuts down. A consumer that
+dies later, with the process still running, is not detected.
+
+## Operations
+
+- **Request ids.** Every request has one (see the gateway README). The id is returned in the
+  `X-Request-Id` header and in every error body as `request_id`. The processor's results carry the
+  request id of the upload that caused them, and media-worker logs it.
+- **Logs.** JSON lines on stdout with `ts`, `level` (`warn` for warnings), `service` (`media-service`
+  or `media-worker`), `msg` and `request_id` when known. The API writes one line per request
+  (`msg: request completed`, with `req.method`, `req.url` and `res.statusCode`); health checks are
+  not logged. Playback tokens are written as `[token]`. `Authorization` and `Cookie` headers are
+  redacted.
+- **Metrics port.** `METRICS_PORT` (unset means no server; compose uses `9464`) serves `/metrics`,
+  `/health` and `/ready` on its own port. The app port (`PORT`, default 8002) does not serve
+  metrics, and the config refuses a `METRICS_PORT` equal to `PORT`. The API's `/ready` on the metrics
+  port is always `200`; the worker's reflects its connections.
+- **Metrics.** The API exports `http_server_request_duration_seconds`, `securestream_uploads_started_total`,
+  `securestream_uploads_completed_total`, `securestream_playback_starts_total` and
+  `securestream_plan_limit_refusals_total`. The worker exports the outbox, processor-event and
+  pipeline gauges (`securestream_outbox_*`, `securestream_processor_events_total`,
+  `securestream_video_ready_seconds`, `securestream_videos`, `securestream_kafka_consumer_lag`,
+  `securestream_monitor_errors_total`). The catalog is in [`docs/OBSERVABILITY.md`](../docs/OBSERVABILITY.md).
+- **Consumer lag.** The lag metric reads the processor's consumer group (`PROCESSOR_GROUP_ID`,
+  default `video-processor`, which must match the processor's `KAFKA_GROUP_ID`) and media-service's
+  own group. The Kafka admin API is used, and a failure shows as no value, counted in
+  `securestream_monitor_errors_total`.
 
 ## Running
 

@@ -54,4 +54,8 @@ Option 3, with Kafka as the broker.
 - `max.poll.interval.ms` covers every attempt of the longest transcode; librdkafka heartbeats in
   the background. Images skip npm install scripts except the client's prebuilt-binary download.
 
+## F11 note (2026-12-03)
+
+The `outbox` row has a `request_id` column, which the relay sends as the Kafka header `request-id` (not an envelope field, so the envelope above is unchanged); the processor copies it onto each event it publishes for that message. See [ADR 0011](0011-observability.md).
+
 Sources: [Confluent JavaScript client](https://www.confluent.io/blog/introducing-confluent-kafka-javascript/), [Confluent client docs](https://docs.confluent.io/kafka-clients/javascript/current/overview.html).

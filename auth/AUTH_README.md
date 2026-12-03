@@ -460,6 +460,25 @@ discovery, JWKS and token calls only; issuer checks keep using the public issuer
 
 Do not commit `.env` files, keys or real client secrets.
 
+## Operations
+
+- **Request ids.** Every request has one: a valid client `X-Request-Id` is kept, otherwise auth makes
+  a new one. It is returned in the `X-Request-Id` header. Error bodies carry it as `request_id`:
+  `{"detail": ..., "request_id": ...}` for errors, `422` validation errors, and unhandled `500`s,
+  which answer JSON too.
+- **Logs.** JSON lines on stdout with `ts`, `level`, `service` (`auth`), `logger`, `msg` and
+  `request_id`. Each request writes one `auth.access` line (`msg: request`) with method, route
+  (the template, such as `/auth/company/users/{user_id}`), status and duration. `/health` and
+  `/ready` are not logged. The access path is not logged, and neither are headers.
+- **Metrics port.** `METRICS_PORT` (unset means no server; compose uses `9464`) serves `/metrics` on
+  its own port, from a background thread. The app port answers `404` for `/metrics` and `/auth/metrics`.
+- **Metrics.** `http_server_request_duration_seconds` (the same histogram as the other HTTP
+  services), `securestream_logins_total`, `securestream_token_refreshes_total`,
+  `securestream_billing_webhooks_total` and `securestream_plan_limit_refusals_total` (seat limit).
+  The catalog, label rules and how to add a metric are in [`docs/OBSERVABILITY.md`](../docs/OBSERVABILITY.md).
+- **Uvicorn** runs with `--no-access-log` (`entrypoint.sh`), so each request has one access line,
+  the one above. The `uvicorn.access` logger is also disabled in code (`configure_logging`).
+
 ## Async FastAPI and SQLAlchemy
 
 FastAPI is an ASGI framework. An `async def` route runs on the event-loop thread and can serve other work whenever it reaches a cooperative `await`, such as an async HTTP request or an async database query.

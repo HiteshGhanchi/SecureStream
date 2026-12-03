@@ -4,7 +4,7 @@ Secure, traceable video links for companies. Send a confidential video to anyone
 inside or outside your company: every viewer is identified, every view is measured,
 and a leaked copy can be traced back to the person who leaked it.
 
-> Status: early development (F0 to F10 done; F7b deferred). **Start with [`docs/ROADMAP.md`](docs/ROADMAP.md)**:
+> Status: early development (F0 to F11 done; F7b deferred). **Start with [`docs/ROADMAP.md`](docs/ROADMAP.md)**:
 > the product, the feature plan and its status, known bugs, and how we work.
 > Key technical decisions are in [`docs/adr/`](docs/adr/).
 
@@ -36,6 +36,7 @@ make up         # build and start everything; waits until all services are healt
 make test       # unit tests, then integration tests against the compose databases
 make lint       # ruff + mypy (Python), eslint + tsc (TypeScript)
 make e2e        # browser tests of the whole product against the running stack (needs make up)
+make obs-up     # optional: also start Prometheus and Grafana (see docs/OBSERVABILITY.md)
 make help       # every command
 ```
 
@@ -60,6 +61,8 @@ with Paddle. To use Paddle's sandbox instead, see [Billing in the auth README](a
 | http://localhost:8001 | API gateway, the only API entry point (`/auth/*`, `/api/media/*`) |
 | http://localhost:8080 | Keycloak admin (dev credentials `admin` / `admin`) |
 | http://localhost:8025 | Mailpit: every email the stack sends (share invitations, one-time codes) |
+| http://127.0.0.1:9090 | Prometheus, with `make obs-up`: metrics, targets and alert rules ([`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md)) |
+| http://127.0.0.1:3000 | Grafana, with `make obs-up`: the SecureStream dashboard (anonymous viewing; dev admin `admin` / `admin`) |
 | 127.0.0.1:5432 / 5433 | auth-postgres / media-postgres (host only) |
 | 127.0.0.1:6379 | Redis (host only) |
 | 127.0.0.1:9092 | Kafka, host only (containers use `kafka:9094`) |
@@ -71,6 +74,15 @@ Sample tenants (all passwords `TestPassword123!`, dev-only):
 |---|---|---|---|
 | Company A | `companya.com` | `alice@companya.com`, `bob@companya.com` | `companya` |
 | Company B | `companyb.com` | `testuser@companyb.com` | `companyb` |
+
+### Logs, request ids and metrics
+
+Every service writes JSON log lines, and every request has an id: the `X-Request-Id` response
+header, and `request_id` in every error body and log line. To follow one request across the
+services, run `make trace ID=<request id>`. Metrics are served on port 9464 inside the compose
+network only. How to run the dashboards, the metric catalog and the alert rules are in
+[`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md). The decision is in
+[ADR 0011](docs/adr/0011-observability.md).
 
 ## How we work
 
@@ -86,3 +98,6 @@ Sample tenants (all passwords `TestPassword123!`, dev-only):
 Each service has its own workflow with path filters (`.github/workflows/`): lint, type check,
 tests (integration tests use real Postgres/Redis service containers), plus a full-history
 gitleaks scan and a compose smoke test that starts the whole stack and waits for every healthcheck.
+The smoke test also starts the observability profile and checks the metrics and the request id of
+an upload. An observability workflow checks the Prometheus config, the alert rules (with their
+unit tests) and the Grafana dashboard.

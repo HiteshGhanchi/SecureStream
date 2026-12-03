@@ -20,6 +20,11 @@ video id, on the topic named after their type.
 | publishes | `video.failed` v1 | `video_id, code, reason` (`reason` is shown to users) |
 | publishes | `video.dlq` v1 | `original, reason, error, attempts` (for operators) |
 
+Every message also carries Kafka headers: `event-id`, `event-type`, `event-version`, and
+`request-id`. The request id is copied from the triggering event's `request-id` header (F11), so
+one id follows an upload through every event it causes, including `video.dlq`. The header is left
+out when the triggering event had none or the value is not a valid request id.
+
 ## One job
 
 1. Publish `video.processing`.
@@ -64,6 +69,21 @@ Speed: see [`docs/RESUME_FACTS.md`](../docs/RESUME_FACTS.md), measured with
 | Anything else (storage, network, ffmpeg crash or timeout) | retried up to `MAX_ATTEMPTS` with exponential backoff and jitter (`RETRY_BASE_DELAY_MS`), then `video.failed` (`processing_error`) and `video.dlq` with the error |
 | A message that is not a valid `video.uploaded` | `video.dlq` (`malformed_event`), skipped |
 | SIGTERM / SIGINT | ffmpeg is killed, the temp directory removed, nothing is published and the offset is not committed: the event is redelivered and the next worker resumes |
+
+## Operations
+
+- **Metrics port.** `METRICS_PORT` (unset means no server; compose uses `9464`) serves `/metrics`,
+  `/health` and `/ready` on its own port. Nothing else listens: the processor has no HTTP API.
+  `/ready` is `200` once the consumer is subscribed and running, and `503` while it shuts down.
+  A consumer that dies later, with the process still running, is not detected.
+- **Metrics.** `securestream_transcode_jobs_total` (by `outcome`), `securestream_transcode_failures_total`
+  (by `code`), `securestream_transcode_retries_total`, `securestream_transcode_stage_seconds` (by
+  `stage`), `securestream_transcode_realtime_factor` and `securestream_transcode_in_progress`. The
+  catalog, label rules and how to add a metric are in [`docs/OBSERVABILITY.md`](../docs/OBSERVABILITY.md).
+- **Logs.** JSON lines on stdout with `ts`, `level` (`warn` for warnings), `service`
+  (`video-processor`), `msg`, and `request_id`, `video_id` and `event_id` for each job. The lines of
+  one job are `processing video`, `transcoded` (with the timings) and `video done` (with the
+  outcome). Use `make trace ID=<request id>` to see them next to the lines of the other services.
 
 Messages are processed one at a time and offsets are committed only after a job finishes (at
 least once). `max.poll.interval.ms` is sized to cover every attempt of the longest allowed

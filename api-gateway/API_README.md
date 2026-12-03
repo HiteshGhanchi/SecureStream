@@ -82,9 +82,23 @@ Sliding windows in Redis ([ADR 0007](../docs/adr/0007-gateway-rate-limits.md)):
 
 - `GET /health`: liveness. `GET /ready`: `200` once auth's signing keys are loaded (`503` if
   they cannot be); also reports Redis, which does not affect readiness.
-- Logs are JSON lines on stdout. Every request writes one `gateway.access` line with method,
-  path, status, duration, client IP, upstream, company and user id, and the request id.
-  Run uvicorn with `--no-access-log --no-server-header --no-proxy-headers` (the Dockerfile does).
+- Logs are JSON lines on stdout (`ts`, `level`, `service`, `logger`, `msg`, `request_id`). Every
+  request writes one `gateway.access` line (`msg: request`) with method, path, status, duration,
+  client IP, upstream, company and user id, and the request id. Health checks are logged too.
+- An unhandled error is logged with its traceback and answers `500` with
+  `{"detail": "Internal server error", "request_id": ...}`, so a report can be matched to the logs.
+- Playback tokens are never logged: a playback path is written as `/api/media/playback/[token]/...`.
+  The relay warning for an interrupted upstream logs the error, not the URL.
+- Uvicorn's own access log is off. Run uvicorn with `--no-access-log --no-server-header
+  --no-proxy-headers` (the Dockerfile does). `--no-access-log` does not reach the worker under
+  `--reload`, so the gateway also disables the `uvicorn.access` logger in code.
+- `METRICS_PORT` (unset means no server; compose uses `9464`) serves `/metrics` on its own port, from
+  a background thread. It is never routed: on the app port `/metrics` answers `404`, and
+  `/auth/metrics` answers `401` because it goes to auth as a normal path.
+- Metrics: `http_server_request_duration_seconds` (labels `method`, `route` = `/auth/*`,
+  `/api/media/*` or `unmatched`, `status_class`), `securestream_rate_limit_refusals_total`,
+  `securestream_rate_limit_fail_open_total` and `securestream_gateway_upstream_errors_total`. The
+  full catalog, label rules and how to add a metric are in [`docs/OBSERVABILITY.md`](../docs/OBSERVABILITY.md).
 - No `/docs`: the gateway has no API of its own.
 
 ## Configuration
