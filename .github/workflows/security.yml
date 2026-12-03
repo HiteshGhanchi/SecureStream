@@ -1,0 +1,111 @@
+name: security
+
+# Dependency and image scanning (F12, ADR 0012). Fails on HIGH or CRITICAL findings that have a fixed
+# version, in production dependencies, our images and our Dockerfiles; everything else is reported.
+# Exceptions live in .trivyignore.yaml and expire. A red weekly run on main is the notification.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**/requirements*.txt"
+      - "**/package-lock.json"
+      - "**/Dockerfile*"
+      - ".trivyignore.yaml"
+      - ".github/workflows/security.yml"
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Run as a pinned image, never through trivy-action (its tags were hijacked in March 2026).
+  TRIVY_IMAGE: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Today's date (vulnerability database cache key)
+        id: date
+        run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/trivy
+          key: trivy-${{ steps.date.outputs.today }}
+          restore-keys: trivy-
+
+      - name: "Gate: fixable HIGH and CRITICAL in lockfiles"
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" \
+            fs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+            --ignorefile .trivyignore.yaml --skip-dirs docs/reference .
+
+      - name: "Report: every finding"
+        if: always()
+        run: |
+          {
+            echo '## Dependency findings (all severities, report only)'
+            echo '```'
+            docker run --rm -v "$PWD:/src:ro" -w /src -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" \
+              fs -q --scanners vuln --exit-code 0 --ignorefile .trivyignore.yaml --skip-dirs docs/reference .
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Today's date (vulnerability database cache key)
+        id: date
+        run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/trivy
+          key: trivy-${{ steps.date.outputs.today }}
+          restore-keys: trivy-
+
+      - name: "Gate: Dockerfile misconfigurations"
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" \
+            config --severity HIGH,CRITICAL --exit-code 1 --skip-dirs docs/reference --skip-dirs "**/node_modules" .
+
+      - name: Build the app images
+        run: docker compose build --pull auth api-gateway media-service media-migrate video-processor frontend
+
+      - name: "Gate: fixable HIGH and CRITICAL in app images"
+        run: |
+          status=0
+          for image in securestream-auth securestream-api-gateway securestream-media-service \
+                       securestream-video-processor securestream-frontend; do
+            echo "::group::$image"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/src:ro" -w /src \
+              -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" \
+              image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+              --ignorefile .trivyignore.yaml "$image" || status=1
+            echo "::endgroup::"
+          done
+          exit $status
+
+      - name: "Report: build-only and third-party images"
+        if: always()
+        run: |
+          echo '## Third-party and build-only images (fixable HIGH and CRITICAL, report only)' >> "$GITHUB_STEP_SUMMARY"
+          for image in securestream-media-migrate $(docker compose --profile observability config --images | grep -v '^securestream-' | sort -u); do
+            count=$(docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache/trivy" \
+              "$TRIVY_IMAGE" image -q --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format json "$image" \
+              | jq '[.Results[]?.Vulnerabilities[]?] | length' || echo "scan failed")
+            echo "- \`$image\`: $count" >> "$GITHUB_STEP_SUMMARY"
+          done

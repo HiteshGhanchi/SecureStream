@@ -1,0 +1,174 @@
+# Trivy exceptions (F12, ADR 0012). Each entry says why the finding is not exploitable here and what
+# removes it, and expires within 90 days: an expired entry fails the security workflow again.
+# Review them when they expire; never extend one without re-checking the reason.
+vulnerabilities:
+  - id: CVE-2026-140230
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140231
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140234
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140235
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140236
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140238
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140239
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140240
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140241
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140244
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140245
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140246
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140247
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140248
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140249
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140250
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140251
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-140252
+    purls:
+      - pkg:npm/tar@7.5.24
+    statement: >-
+      node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
+      prebuilt librdkafka binary from its own release at image build only; it is not loaded at
+      runtime and never sees user input. kafka-javascript pins tar ^7.5.16, which blocks every fix
+      (8.0.0+). Drop this entry when kafka-javascript allows tar 8.
+    expired_at: 2027-03-01
+  - id: CVE-2026-137199
+    paths:
+      - media-service/package-lock.json
+    statement: >-
+      cross-spawn comes only through dev tools (eslint, the prisma CLI) and is not in the production
+      image; the advisory affects Windows only. The fixed 7.1.x releases came out on 2026-11-28 and
+      are taken on or after 2026-12-12 under the two-week rule for new versions. Drop with that update.
+    expired_at: 2026-12-19

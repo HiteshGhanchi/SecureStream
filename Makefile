@@ -12,7 +12,7 @@ MEDIA_DB_PORT ?= 5433
 MEDIA_TEST_DB := postgresql://postgres:postgres@localhost:$(MEDIA_DB_PORT)/mediastream_test
 
 .DEFAULT_GOAL := help
-.PHONY: help setup up down reset logs ps test test-unit test-integration e2e lint fmt hooks obs-up obs-check trace
+.PHONY: help setup up down reset logs ps test test-unit test-integration e2e lint fmt hooks obs-up obs-check trace scan
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -84,6 +84,21 @@ lint: ## Lint and type check every service
 
 e2e: ## Browser tests of the whole product against the running stack (needs `make up`)
 	cd frontend && npx playwright install chromium && npx playwright test
+
+TRIVY := docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v $(CURDIR):/src:ro -w /src \
+	-v trivycache:/root/.cache/trivy \
+	aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+SCAN_IMAGES := securestream-auth securestream-api-gateway securestream-media-service securestream-video-processor securestream-frontend
+
+scan: ## The security workflow's gates locally: lockfiles, Dockerfiles, then the built app images (needs `docker compose build`)
+	$(TRIVY) fs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+		--ignorefile .trivyignore.yaml --skip-dirs docs/reference .
+	$(TRIVY) config --severity HIGH,CRITICAL --exit-code 1 --skip-dirs docs/reference --skip-dirs "**/node_modules" .
+	@for image in $(SCAN_IMAGES); do \
+		echo "==> $$image"; \
+		$(TRIVY) image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+			--ignorefile .trivyignore.yaml $$image || exit 1; \
+	done
 
 fmt: ## Auto-format Python code
 	@for s in $(PY_SERVICES); do (cd $$s && .venv/bin/ruff check --fix . && .venv/bin/ruff format .); done
