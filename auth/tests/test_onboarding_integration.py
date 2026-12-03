@@ -315,6 +315,14 @@ async def test_idp_connection_needs_a_verified_domain_and_a_working_issuer(clien
     )
     assert wrong.status_code == 502
 
+    internal = await client.put(
+        "/auth/company/sso",
+        headers=await bearer(db, admin),
+        json={**body, "issuer_url": "https://169.254.169.254/latest/meta-data"},
+    )
+    assert internal.status_code == 400
+    assert internal.json()["detail"]["code"] == "idp_not_allowed"
+
 
 # --- users and roles ---
 

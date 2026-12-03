@@ -5,9 +5,13 @@ one network call (the token request). Every call has an explicit timeout, and ev
 turned into one of the errors below so callers never see raw httpx exceptions.
 """
 
+import asyncio
+import ipaddress
+import socket
 import time
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -20,6 +24,10 @@ class IdPUnavailableError(Exception):
 
 class IdPTimeoutError(IdPUnavailableError):
     """The IdP did not answer within the timeout (maps to 504)."""
+
+
+class IdPNotAllowedError(IdPUnavailableError):
+    """The IdP URL points somewhere auth must not call: not https, or a private or local address."""
 
 
 class TokenRequestRejectedError(Exception):
@@ -68,11 +76,54 @@ def backchannel_url(url: str) -> str:
     return url
 
 
+async def _resolve(host: str) -> list[str]:
+    """The host's addresses. Replaced in tests, which stay offline."""
+    infos = await asyncio.get_running_loop().getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    return [str(info[4][0]) for info in infos]
+
+
+def _is_public(address: str) -> bool:
+    ip = ipaddress.ip_address(address.split("%", 1)[0])
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    # is_global is False for loopback, private, link-local (cloud metadata at 169.254.169.254),
+    # shared/CGNAT, reserved and unspecified ranges.
+    return ip.is_global and not ip.is_multicast
+
+
+async def check_idp_url(url: str) -> None:
+    """Refuses a URL auth must not fetch on a tenant's behalf (SSRF, F12).
+
+    The issuer, and the endpoints its discovery document names, are chosen by a company admin, so
+    auth would otherwise call any address it can reach: the cloud metadata service, Redis, Postgres
+    or other internal services. URLs the operator mapped in OIDC_BACKCHANNEL_REWRITES (a dev
+    Keycloak inside compose) are trusted. Everything else must be https to a public address.
+    This checks the name before httpx resolves it again, so a DNS answer that changes in between
+    (rebinding) is not covered; redirects are not followed, which closes the simpler bypass.
+    """
+    if backchannel_url(url) != url:
+        return
+    parts = urlsplit(url)
+    host = parts.hostname
+    if parts.scheme != "https" or not host:
+        raise IdPNotAllowedError("The identity provider must be reached over https")
+    try:
+        addresses = [str(ipaddress.ip_address(host))]
+    except ValueError:
+        try:
+            addresses = await _resolve(host)
+        except OSError as e:
+            raise IdPUnavailableError("The identity provider's host name does not resolve") from e
+    if not addresses or not all(_is_public(address) for address in addresses):
+        raise IdPNotAllowedError("The identity provider must be on a public address")
+
+
 def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=settings.oidc_http_timeout_seconds)
 
 
 async def _get_json(url: str, what: str) -> dict[str, Any]:
+    await check_idp_url(url)
     try:
         async with _client() as http_client:
             response = await http_client.get(backchannel_url(url))
@@ -124,6 +175,7 @@ async def get_jwks(jwks_uri: str, force_refresh: bool = False) -> dict[str, Any]
 
 
 async def request_tokens(token_endpoint: str, data: dict[str, str]) -> dict[str, Any]:
+    await check_idp_url(token_endpoint)
     try:
         async with _client() as http_client:
             response = await http_client.post(backchannel_url(token_endpoint), data=data)

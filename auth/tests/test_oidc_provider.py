@@ -199,3 +199,68 @@ async def test_discovery_goes_to_the_backchannel_address_but_checks_the_public_i
 
     assert seen == ["http://keycloak:8080/realms/a/.well-known/openid-configuration"]
     assert metadata.authorization_endpoint == f"{public}/auth"  # browsers still get the public URL
+
+
+@pytest.mark.parametrize(
+    ("url", "addresses"),
+    [
+        ("http://issuer.example.com", ["8.8.8.8"]),
+        ("https://127.0.0.1", []),
+        ("https://[::1]", []),
+        ("https://169.254.169.254/latest", []),
+        ("https://internal.example.com", ["10.0.0.5"]),
+        ("https://internal.example.com", ["172.16.3.4"]),
+        ("https://internal.example.com", ["192.168.1.1"]),
+        ("https://cgnat.example.com", ["100.64.0.1"]),
+        ("https://mixed.example.com", ["8.8.8.8", "127.0.0.1"]),
+        ("https://mapped.example.com", ["::ffff:127.0.0.1"]),
+        ("https://link-local.example.com", ["fe80::1"]),
+        ("https://zero.example.com", ["0.0.0.0"]),  # noqa: S104 (an address to refuse, not a bind)
+    ],
+)
+@pytest.mark.asyncio
+async def test_private_or_plain_http_idps_are_refused(serve, monkeypatch, url, addresses):
+    async def resolve(host):
+        return addresses
+
+    monkeypatch.setattr(oidc_provider, "_resolve", resolve)
+    calls = []
+    serve(lambda request: calls.append(request) or httpx.Response(200, json={}))
+    with pytest.raises(oidc_provider.IdPNotAllowedError):
+        await oidc_provider.get_metadata(url)
+    with pytest.raises(oidc_provider.IdPNotAllowedError):
+        await oidc_provider.request_tokens(f"{url}/token", {})
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_endpoints_from_discovery_are_checked_too(serve, monkeypatch):
+    async def resolve(host):
+        return ["10.0.0.9"] if host == "internal" else ["8.8.8.8"]
+
+    monkeypatch.setattr(oidc_provider, "_resolve", resolve)
+    serve(lambda request: httpx.Response(200, json={**DISCOVERY, "jwks_uri": "https://internal/jwks"}))
+    metadata = await oidc_provider.get_metadata(ISSUER)
+    with pytest.raises(oidc_provider.IdPNotAllowedError):
+        await oidc_provider.get_jwks(metadata.jwks_uri)
+
+
+@pytest.mark.asyncio
+async def test_operator_mapped_urls_are_trusted(serve, monkeypatch):
+    monkeypatch.setattr(
+        oidc_provider.settings, "oidc_backchannel_rewrites", {"http://localhost:8080": "http://keycloak:8080"}
+    )
+    issuer = "http://localhost:8080/realms/dev"
+    serve(lambda request: httpx.Response(200, json={**DISCOVERY, "issuer": issuer}))
+    assert (await oidc_provider.get_metadata(issuer)).issuer == issuer
+
+
+@pytest.mark.asyncio
+async def test_unresolvable_hosts_are_unavailable_not_allowed(serve, monkeypatch):
+    async def resolve(host):
+        raise OSError("no such host")
+
+    monkeypatch.setattr(oidc_provider, "_resolve", resolve)
+    with pytest.raises(oidc_provider.IdPUnavailableError) as info:
+        await oidc_provider.get_metadata(ISSUER)
+    assert not isinstance(info.value, oidc_provider.IdPNotAllowedError)

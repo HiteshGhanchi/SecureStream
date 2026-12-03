@@ -17,7 +17,7 @@ from app.services import company_service
 from app.services.company_service import CompanyError, company_view, user_view
 from app.services.dns_verification import DnsLookupError, set_simulated_record
 from app.services.mailer import get_mailer
-from app.services.oidc_provider import IdPTimeoutError, IdPUnavailableError
+from app.services.oidc_provider import IdPNotAllowedError, IdPTimeoutError, IdPUnavailableError
 
 router = APIRouter(prefix="/auth", tags=["company"])
 
@@ -85,6 +85,8 @@ async def connect_sso(
         )
     except CompanyError as e:
         _raise(e)
+    except IdPNotAllowedError as e:
+        raise HTTPException(status_code=400, detail={"code": "idp_not_allowed", "message": str(e)}) from e
     except IdPTimeoutError as e:
         raise HTTPException(status_code=504, detail=f"The IdP did not answer: {e}") from e
     except IdPUnavailableError as e:

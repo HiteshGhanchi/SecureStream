@@ -74,3 +74,16 @@ async def db(migrated_database):
             await session.close()
             await transaction.rollback()
     await engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def public_dns(monkeypatch):
+    """IdP host names resolve to a public address, without touching the network.
+
+    Tests that check the SSRF guard replace this with their own answers.
+    """
+
+    async def resolve(host: str) -> list[str]:
+        return ["8.8.8.8"]
+
+    monkeypatch.setattr(oidc_provider, "_resolve", resolve)
