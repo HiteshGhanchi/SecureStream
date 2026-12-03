@@ -42,6 +42,7 @@ jobs:
       JWT_PRIVATE_KEY_PATH: /tmp/ci-signing-key.pem
       SECRETS_KEKS: '{"ci-1": "test-secret-kek-material-for-ci-0123456789"}'
       SECRETS_ACTIVE_KEK: ci-1
+      PADDLE_WEBHOOK_SECRET: test-secret-not-real-paddle-webhooks-in-ci
       OIDC_REDIRECT_BASE_URL: http://localhost:8000
 
     steps:

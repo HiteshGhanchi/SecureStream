@@ -184,6 +184,10 @@ services:
       # Envelope encryption of IdP client secrets. Dev-only key material.
       SECRETS_KEKS: '{"dev-1": "${SECRETS_KEK:-dev-only-secrets-kek-do-not-use-in-prod}"}'
       SECRETS_ACTIVE_KEK: dev-1
+      # Billing (F10): simulated Paddle by default; set BILLING_PROVIDER=paddle and the PADDLE_* sandbox
+      # values in .env to use a real Paddle sandbox account.
+      BILLING_PROVIDER: ${BILLING_PROVIDER:-fake}
+      PADDLE_WEBHOOK_SECRET: ${PADDLE_WEBHOOK_SECRET:-dev-only-paddle-webhook-secret-do-not-use-in-prod}
       # Dev domains cannot publish real TXT records: verification uses simulated records.
       DNS_VERIFICATION_MODE: simulated
       SMTP_URL: smtp://mailpit:1025

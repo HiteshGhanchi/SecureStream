@@ -1,0 +1,33 @@
+{
+  "event_id": "evt_01hv8x2a3b4c5d6e7f8g9h0j2k",
+  "event_type": "transaction.completed",
+  "occurred_at": "2026-12-03T10:15:03.004Z",
+  "notification_id": "ntf_01hv8x2a3b4c5d6e7f8g9h0j2m",
+  "data": {
+    "id": "txn_01hv8wzffffffffffffffffffff",
+    "status": "completed",
+    "customer_id": "ctm_01hv8wzbbbbbbbbbbbbbbbbbbb",
+    "address_id": "add_01hv8wzccccccccccccccccccc",
+    "business_id": null,
+    "custom_data": {"ss_company_id": "1", "ss_checkout_id": "0d2f8a0e-1c43-4b1a-9a7e-2f5f0b1c3d4e"},
+    "origin": "web",
+    "collection_mode": "automatic",
+    "subscription_id": "sub_01hv8x0aaaaaaaaaaaaaaaaaaa",
+    "invoice_id": "inv_01hv8x1ggggggggggggggggggg",
+    "invoice_number": "325-10566",
+    "billing_details": null,
+    "billing_period": {"starts_at": "2026-12-03T10:14:58.000Z", "ends_at": "2027-01-03T10:14:58.000Z"},
+    "currency_code": "USD",
+    "discount_id": null,
+    "created_at": "2026-12-03T10:14:40.000Z",
+    "updated_at": "2026-12-03T10:15:02.000Z",
+    "billed_at": "2026-12-03T10:14:58.000Z",
+    "items": [{"price_id": "pri_01hv8wyddddddddddddddddddd", "quantity": 1}],
+    "details": {
+      "tax_rates_used": [{"tax_rate": "0.2", "totals": {"subtotal": "4900", "discount": "0", "tax": "980", "total": "5880"}}],
+      "totals": {"subtotal": "4900", "tax": "980", "discount": "0", "total": "5880", "grand_total": "5880", "fee": "350", "earnings": "4550", "currency_code": "USD", "credit": "0", "balance": "0"}
+    },
+    "payments": [],
+    "checkout": {"url": "https://localhost:5173/admin/plan?_ptxn=txn_01hv8wzffffffffffffffffffff"}
+  }
+}

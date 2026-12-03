@@ -1,0 +1,50 @@
+{
+  "event_id": "evt_01hv8x2a3b4c5d6e7f8g9h0j1k",
+  "event_type": "subscription.created",
+  "occurred_at": "2026-12-03T10:15:02.118Z",
+  "notification_id": "ntf_01hv8x2a3b4c5d6e7f8g9h0j1m",
+  "data": {
+    "id": "sub_01hv8x0aaaaaaaaaaaaaaaaaaa",
+    "status": "active",
+    "customer_id": "ctm_01hv8wzbbbbbbbbbbbbbbbbbbb",
+    "address_id": "add_01hv8wzccccccccccccccccccc",
+    "business_id": null,
+    "currency_code": "USD",
+    "created_at": "2026-12-03T10:15:00.512Z",
+    "updated_at": "2026-12-03T10:15:00.512Z",
+    "started_at": "2026-12-03T10:14:58.000Z",
+    "first_billed_at": "2026-12-03T10:14:58.000Z",
+    "next_billed_at": "2027-01-03T10:14:58.000Z",
+    "paused_at": null,
+    "canceled_at": null,
+    "collection_mode": "automatic",
+    "billing_details": null,
+    "current_billing_period": {"starts_at": "2026-12-03T10:14:58.000Z", "ends_at": "2027-01-03T10:14:58.000Z"},
+    "billing_cycle": {"frequency": 1, "interval": "month"},
+    "scheduled_change": null,
+    "items": [
+      {
+        "status": "active",
+        "quantity": 1,
+        "recurring": true,
+        "created_at": "2026-12-03T10:15:00.512Z",
+        "updated_at": "2026-12-03T10:15:00.512Z",
+        "previously_billed_at": "2026-12-03T10:14:58.000Z",
+        "next_billed_at": "2027-01-03T10:14:58.000Z",
+        "trial_dates": null,
+        "price": {
+          "id": "pri_01hv8wyddddddddddddddddddd",
+          "product_id": "pro_01hv8wyeeeeeeeeeeeeeeeeeee",
+          "description": "Pro monthly",
+          "billing_cycle": {"frequency": 1, "interval": "month"},
+          "unit_price": {"amount": "4900", "currency_code": "USD"}
+        }
+      }
+    ],
+    "custom_data": {"ss_company_id": "1", "ss_checkout_id": "0d2f8a0e-1c43-4b1a-9a7e-2f5f0b1c3d4e"},
+    "management_urls": {"update_payment_method": "https://sandbox-buy.paddle.com/subscription/x/update", "cancel": "https://sandbox-buy.paddle.com/subscription/x/cancel"},
+    "discount": null,
+    "import_meta": null,
+    "transaction_id": "txn_01hv8wzffffffffffffffffffff"
+  }
+}

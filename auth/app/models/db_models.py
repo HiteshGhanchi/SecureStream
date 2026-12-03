@@ -3,6 +3,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     DateTime,
     Enum,
     ForeignKey,
@@ -17,6 +18,7 @@ from sqlalchemy import (
     text,
     true,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -160,3 +162,121 @@ class RefreshToken(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# --- Billing (F10, ADR 0010). Every row belongs to one company, except webhook events that could
+# not be matched to one. Payment-provider ids differ between sandbox and live.
+
+SUBSCRIPTION_STATUSES = ("trialing", "active", "past_due", "paused", "canceled")
+
+
+class BillingCustomer(Base):
+    """The company's customer record at the payment provider (taken from its first subscription)."""
+
+    __tablename__ = "billing_customers"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), unique=True)
+    provider: Mapped[str] = mapped_column(String(20))
+    provider_customer_id: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_customer_id", name="uq_billing_customer_provider_id"),
+    )
+
+
+class BillingCheckout(Base):
+    """A checkout auth opened. Its id travels in the provider's custom data, so webhooks for the
+    subscription it creates can be matched to the company that started it, and nothing else."""
+
+    __tablename__ = "billing_checkouts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    plan_id: Mapped[str] = mapped_column(ForeignKey("plans.id"))
+    provider: Mapped[str] = mapped_column(String(20))
+    provider_transaction_id: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    # open, completed or expired
+    status: Mapped[str] = mapped_column(String(20), server_default="open")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class BillingSubscription(Base):
+    """The latest state of a subscription, from the provider's webhooks (the only source of truth)."""
+
+    __tablename__ = "billing_subscriptions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"))
+    provider: Mapped[str] = mapped_column(String(20))
+    provider_subscription_id: Mapped[str] = mapped_column(String(64), unique=True)
+    provider_customer_id: Mapped[str] = mapped_column(String(64))
+    plan_id: Mapped[str] = mapped_column(ForeignKey("plans.id"))
+    status: Mapped[str] = mapped_column(String(20))
+    currency_code: Mapped[str] = mapped_column(String(3))
+    current_period_starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    current_period_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_billed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scheduled_change_action: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    scheduled_change_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    canceled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # occurred_at of the newest event applied: older snapshots arriving late are ignored.
+    last_event_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_billing_subscriptions_company_status", "company_id", "status"),
+        CheckConstraint(
+            "status IN ('trialing', 'active', 'past_due', 'paused', 'canceled')",
+            name="ck_billing_subscriptions_status",
+        ),
+    )
+
+
+class BillingTransaction(Base):
+    """A local copy of an invoice (a completed transaction). Amounts in the currency's minor units.
+    The invoice PDF is fetched from the provider on demand: its link expires within an hour."""
+
+    __tablename__ = "billing_transactions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"))
+    provider: Mapped[str] = mapped_column(String(20))
+    provider_transaction_id: Mapped[str] = mapped_column(String(64), unique=True)
+    provider_subscription_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(20))
+    currency_code: Mapped[str] = mapped_column(String(3))
+    subtotal: Mapped[int] = mapped_column(BigInteger)
+    tax: Mapped[int] = mapped_column(BigInteger)
+    total: Mapped[int] = mapped_column(BigInteger)
+    invoice_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    billed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (Index("ix_billing_transactions_company_billed", "company_id", "billed_at"),)
+
+
+class BillingWebhookEvent(Base):
+    """Every webhook received, by provider event id: a redelivered event is recognised and skipped.
+    Stored in the same transaction as its effect."""
+
+    __tablename__ = "billing_webhook_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provider: Mapped[str] = mapped_column(String(20))
+    event_id: Mapped[str] = mapped_column(String(64))
+    event_type: Mapped[str] = mapped_column(String(64))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # applied, stale, unmatched or ignored
+    outcome: Mapped[str] = mapped_column(String(20))
+    company_id: Mapped[int | None] = mapped_column(ForeignKey("companies.id"), nullable=True)
+    payload: Mapped[dict] = mapped_column(JSONB)
+
+    __table_args__ = (UniqueConstraint("provider", "event_id", name="uq_billing_webhook_event"),)

@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -61,6 +61,45 @@ class Settings(BaseSettings):
 
     # CSRF: browser requests to cookie endpoints must come from one of these origins.
     csrf_trusted_origins: list[str] = ["http://localhost:5173", "http://localhost:8001"]
+
+    # Billing (F10, ADR 0010). "fake" simulates Paddle locally (signed webhooks, no network), so
+    # development and CI need no Paddle account. "paddle" talks to Paddle's sandbox: live payments
+    # are deliberately impossible this round (docs/PADDLE_GO_LIVE.md lists what going live needs).
+    billing_provider: Literal["fake", "paddle"] = "fake"
+    paddle_environment: Literal["sandbox"] = "sandbox"
+    paddle_api_key: SecretStr | None = None
+    # Publishable client-side token for Paddle.js (test_... in sandbox).
+    paddle_client_token: str | None = None
+    # Secret of the webhook notification destination; the fake provider signs with it too.
+    paddle_webhook_secret: SecretStr = Field(min_length=32)
+    # Paddle catalog ids: product -> plan (webhooks), plan -> price (new checkouts).
+    paddle_product_ids: dict[str, str] = {}
+    paddle_price_ids: dict[str, str] = {}
+    paddle_http_timeout_seconds: float = 4.0
+    # Accepted age of a webhook's signed timestamp. Replays are harmless (events are idempotent);
+    # Paddle's SDKs use 5 s, too tight for container clock skew.
+    billing_webhook_tolerance_seconds: int = Field(default=60, ge=5, le=600)
+    # Where the fake provider delivers its signed webhooks (through the gateway in compose).
+    billing_fake_webhook_url: str = "http://localhost:8000/auth/billing/webhooks/paddle"
+
+    @model_validator(mode="after")
+    def check_billing(self) -> Self:
+        if self.billing_provider == "paddle":
+            key = self.paddle_api_key.get_secret_value() if self.paddle_api_key else ""
+            if not key.startswith("pdl_sdbx_apikey_"):
+                raise ValueError(
+                    "PADDLE_API_KEY must be a sandbox key (pdl_sdbx_apikey_...); live is not allowed yet"
+                )
+            if not (self.paddle_client_token or "").startswith("test_"):
+                raise ValueError("PADDLE_CLIENT_TOKEN must be a sandbox client token (test_...)")
+            for name, ids in (
+                ("PADDLE_PRICE_IDS", self.paddle_price_ids),
+                ("PADDLE_PRODUCT_IDS", self.paddle_product_ids),
+            ):
+                plans = set(ids) if name == "PADDLE_PRICE_IDS" else set(ids.values())
+                if plans != {"pro", "business"}:
+                    raise ValueError(f"{name} must map exactly the paid plans pro and business")
+        return self
 
     @model_validator(mode="after")
     def check_keks(self) -> Self:
