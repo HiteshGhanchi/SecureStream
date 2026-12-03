@@ -120,6 +120,8 @@ async def gateway(request: Request, path: str) -> Response:
 
     if decoded_path.startswith(settings.playback_path_prefix) and is_public_path(decoded_path):
         limits = [Limit("ip", f"gateway:rl:playback:{client_ip}", settings.rate_limit_playback)]
+    elif decoded_path in settings.webhook_paths:
+        limits = [Limit("ip", f"gateway:rl:webhook:{client_ip}", settings.rate_limit_webhook)]
     elif is_public_path(decoded_path):
         limits = anonymous_limits(client_ip, settings.rate_limit_anonymous)
     else:

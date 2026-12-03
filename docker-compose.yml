@@ -187,6 +187,12 @@ services:
       # Billing (F10): simulated Paddle by default; set BILLING_PROVIDER=paddle and the PADDLE_* sandbox
       # values in .env to use a real Paddle sandbox account.
       BILLING_PROVIDER: ${BILLING_PROVIDER:-fake}
+      # The simulated provider delivers its signed webhooks through the gateway, like Paddle would.
+      BILLING_FAKE_WEBHOOK_URL: http://api-gateway:8001/auth/billing/webhooks/paddle
+      PADDLE_API_KEY: ${PADDLE_API_KEY:-}
+      PADDLE_CLIENT_TOKEN: ${PADDLE_CLIENT_TOKEN:-}
+      PADDLE_PRODUCT_IDS: ${PADDLE_PRODUCT_IDS:-{}}
+      PADDLE_PRICE_IDS: ${PADDLE_PRICE_IDS:-{}}
       PADDLE_WEBHOOK_SECRET: ${PADDLE_WEBHOOK_SECRET:-dev-only-paddle-webhook-secret-do-not-use-in-prod}
       # Dev domains cannot publish real TXT records: verification uses simulated records.
       DNS_VERIFICATION_MODE: simulated

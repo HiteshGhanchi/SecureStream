@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # Per client IP for playlists and heartbeats: one viewer makes several requests a minute, and
     # an office behind one NAT address may have many viewers.
     rate_limit_playback: int = Field(default=600, ge=1)
+    # Per client IP for payment-provider webhooks: Paddle can send a burst of events after a
+    # checkout, from a few addresses. Its own bucket, so it never shares the anonymous one.
+    rate_limit_webhook: int = Field(default=120, ge=1)
     rate_limit_plans: dict[str, PlanLimit] = {
         "free": PlanLimit(user=60, company=300),
         "pro": PlanLimit(user=300, company=1500),
@@ -61,7 +64,12 @@ class Settings(BaseSettings):
         "/auth/.well-known/jwks.json",
         "/auth/signup",
         "/auth/magic-link/consume",
+        # Billing (F10): the plan catalog (landing page), and Paddle's webhook, which auth verifies
+        # by its signature instead of an access token.
+        "/auth/billing/plans",
+        "/auth/billing/webhooks/paddle",
     ]
+    webhook_paths: list[str] = ["/auth/billing/webhooks/paddle"]
     # Whole subtrees without an access token: share-link recipients and playback playlists carry
     # their own tokens, which media-service verifies.
     public_path_prefixes: list[str] = ["/api/media/share/", "/api/media/playback/"]

@@ -14,7 +14,8 @@ The single entry point for the API. A FastAPI service that, for every request:
    Anything else is `404`. Paths are forwarded unchanged (no prefix stripping), with their
    original percent-encoding and query string.
 4. Verifies the access token, except on `PUBLIC_PATHS` (login, callback, refresh, logout, JWKS,
-   signup, magic-link consume)
+   signup, magic-link consume, the billing plan catalog, and Paddle's webhook, which auth verifies
+   by its `Paddle-Signature` instead)
    and under `PUBLIC_PATH_PREFIXES` (`/api/media/share/`, `/api/media/playback/`: recipients and
    players carry their own tokens, which media-service verifies; prefixes cover their subtree only).
 5. Applies rate limits (per IP for public paths, per user and per company by plan otherwise).
@@ -54,6 +55,8 @@ working; with no keys at all the answer is `503`.
 Sliding windows in Redis ([ADR 0007](../docs/adr/0007-gateway-rate-limits.md)):
 
 - Public paths: `RATE_LIMIT_ANONYMOUS` per client IP (default 30 per window).
+- Payment-provider webhooks (`WEBHOOK_PATHS`): `RATE_LIMIT_WEBHOOK` per client IP (default 120 per
+  window), a bucket of their own so a burst after a checkout never shares the anonymous one.
 - Playback (`/api/media/playback/*`): `RATE_LIMIT_PLAYBACK` per client IP (default 600 per window:
   playlists and heartbeats, possibly many viewers behind one office address).
 - Signed-in: the user's and the company's limit from `RATE_LIMIT_PLANS`, chosen by the token's

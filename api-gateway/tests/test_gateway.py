@@ -174,6 +174,30 @@ async def test_share_and_playback_subtrees_are_public(client, upstream, limiter)
     assert limiter.calls[2][0].requests == 600
 
 
+async def test_paddle_webhooks_pass_without_a_token_unchanged_with_their_own_limit(
+    client, upstream, limiter
+) -> None:
+    """auth verifies the signature over the raw body, so body and Paddle-Signature must arrive intact."""
+    body = b'{"event_id":"evt_1","event_type":"subscription.created","data":{"x":"\u00e9"}}'
+    response = await client.post(
+        "/auth/billing/webhooks/paddle",
+        content=body,
+        headers={"Paddle-Signature": "ts=1;h1=abc", "Content-Type": "application/json"},
+    )
+    assert response.status_code == 200
+    assert upstream.bodies[0] == body
+    assert upstream.requests[0].headers["paddle-signature"] == "ts=1;h1=abc"
+    assert limiter.calls[0][0].key == "gateway:rl:webhook:203.0.113.5"
+    assert limiter.calls[0][0].requests == 120
+
+
+async def test_plan_catalog_is_public_but_billing_is_not(client, upstream) -> None:
+    assert (await client.get("/auth/billing/plans")).status_code == 200
+    assert (await client.get("/auth/billing")).status_code == 401
+    assert (await client.post("/auth/billing/checkout")).status_code == 401
+    assert (await client.post("/auth/billing/webhooks/paddle/extra")).status_code == 401
+
+
 async def test_public_prefixes_do_not_cover_their_neighbours(client, upstream) -> None:
     paths = ("/api/media/share", "/api/media/playback", "/api/media/shares", "/api/media/videos/x/shares")
     for path in paths:
