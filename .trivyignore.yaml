@@ -5,6 +5,10 @@ vulnerabilities:
   - id: CVE-2026-140230
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -14,6 +18,10 @@ vulnerabilities:
   - id: CVE-2026-140231
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -23,6 +31,10 @@ vulnerabilities:
   - id: CVE-2026-140234
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -32,6 +44,10 @@ vulnerabilities:
   - id: CVE-2026-140235
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -41,6 +57,10 @@ vulnerabilities:
   - id: CVE-2026-140236
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -50,6 +70,10 @@ vulnerabilities:
   - id: CVE-2026-140238
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -59,6 +83,10 @@ vulnerabilities:
   - id: CVE-2026-140239
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -68,6 +96,10 @@ vulnerabilities:
   - id: CVE-2026-140240
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -77,6 +109,10 @@ vulnerabilities:
   - id: CVE-2026-140241
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -86,6 +122,10 @@ vulnerabilities:
   - id: CVE-2026-140244
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -95,6 +135,10 @@ vulnerabilities:
   - id: CVE-2026-140245
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -104,6 +148,10 @@ vulnerabilities:
   - id: CVE-2026-140246
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -113,6 +161,10 @@ vulnerabilities:
   - id: CVE-2026-140247
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -122,6 +174,10 @@ vulnerabilities:
   - id: CVE-2026-140248
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -131,6 +187,10 @@ vulnerabilities:
   - id: CVE-2026-140249
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -140,6 +200,10 @@ vulnerabilities:
   - id: CVE-2026-140250
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -149,6 +213,10 @@ vulnerabilities:
   - id: CVE-2026-140251
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
@@ -158,6 +226,10 @@ vulnerabilities:
   - id: CVE-2026-140252
     purls:
       - pkg:npm/tar@7.5.24
+    paths:
+      - media-service/package-lock.json
+      - video-processor/package-lock.json
+      - app/node_modules/tar/package.json
     statement: >-
       node-tar under @confluentinc/kafka-javascript -> @mapbox/node-pre-gyp unpacks Confluent's
       prebuilt librdkafka binary from its own release at image build only; it is not loaded at
