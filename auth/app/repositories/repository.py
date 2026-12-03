@@ -3,7 +3,7 @@ from datetime import datetime
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.db_models import Company, RefreshToken, Role, User
+from app.models.db_models import Company, Plan, RefreshToken, Role, User
 
 
 async def get_company_by_domain(db: AsyncSession, domain: str) -> Company | None:
@@ -105,3 +105,12 @@ async def revoke_user_refresh_tokens(db: AsyncSession, user_id: int, now: dateti
         .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
         .values(revoked_at=now)
     )
+
+
+async def list_plans(db: AsyncSession) -> list[Plan]:
+    result = await db.execute(select(Plan).order_by(Plan.rank))
+    return list(result.scalars())
+
+
+async def get_plan(db: AsyncSession, plan_id: str) -> Plan | None:
+    return await db.get(Plan, plan_id)
