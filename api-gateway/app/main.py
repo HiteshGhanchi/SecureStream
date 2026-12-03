@@ -29,6 +29,8 @@ rate_limiter = RateLimiter(
 )
 
 METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
+# Methods browsers may use cross-origin: the ones the frontend sends (Starlette answers OPTIONS).
+CORS_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
 
 
 @asynccontextmanager
@@ -51,11 +53,14 @@ app = FastAPI(
 )
 
 # CORS answers preflight OPTIONS before routing and authentication (a preflight carries no token).
+# Origins are validated in config; this guards against a wildcard reaching a credentialed policy.
+if "*" in settings.cors_allowed_origins:
+    raise RuntimeError("CORS_ALLOWED_ORIGINS must list exact origins, not '*'")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_allowed_origins,
     allow_credentials=True,
-    allow_methods=METHODS,
+    allow_methods=CORS_METHODS,
     allow_headers=["Authorization", "Content-Type", "X-Request-Id"],
     expose_headers=["X-Request-Id", "Retry-After"],
     max_age=600,

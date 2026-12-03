@@ -366,13 +366,13 @@ async def test_cors_preflight_is_answered_without_a_token(client, upstream) -> N
     response = await client.options(
         "/api/media/videos",
         headers={
-            "Origin": "http://app.test",
+            "Origin": "https://app.test",
             "Access-Control-Request-Method": "POST",
             "Access-Control-Request-Headers": "authorization,content-type",
         },
     )
     assert response.status_code == 200
-    assert response.headers["access-control-allow-origin"] == "http://app.test"
+    assert response.headers["access-control-allow-origin"] == "https://app.test"
     assert response.headers["access-control-allow-credentials"] == "true"
     assert "x-request-id" in response.headers
     assert upstream.requests == []
@@ -390,5 +390,45 @@ async def test_cors_headers_come_from_the_gateway_only(client, upstream) -> None
     upstream.reply = lambda request: httpx.Response(
         200, headers={"access-control-allow-origin": "*"}, json={}
     )
-    response = await client.get("/api/media/videos", headers={**bearer(), "Origin": "http://app.test"})
-    assert response.headers.get_list("access-control-allow-origin") == ["http://app.test"]
+    response = await client.get("/api/media/videos", headers={**bearer(), "Origin": "https://app.test"})
+    assert response.headers.get_list("access-control-allow-origin") == ["https://app.test"]
+
+
+async def test_cors_preflight_allows_the_methods_and_headers_the_app_uses(client, upstream) -> None:
+    response = await client.options(
+        "/api/media/videos/1",
+        headers={
+            "Origin": "https://app.test",
+            "Access-Control-Request-Method": "PATCH",
+            "Access-Control-Request-Headers": "authorization,content-type,x-request-id",
+        },
+    )
+    assert response.status_code == 200
+    assert "PATCH" in response.headers["access-control-allow-methods"]
+    assert "HEAD" not in response.headers["access-control-allow-methods"]
+
+
+async def test_cors_preflight_refuses_other_headers(client, upstream) -> None:
+    response = await client.options(
+        "/api/media/videos",
+        headers={
+            "Origin": "https://app.test",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "x-user-id",
+        },
+    )
+    assert response.status_code == 400
+
+
+async def test_cors_gives_null_and_unknown_origins_nothing(client, upstream) -> None:
+    for origin in ("null", "https://evil.test", "http://app.test"):
+        response = await client.get("/auth/billing/plans", headers={"Origin": origin})
+        # Starlette still sends Allow-Credentials; without a matching Allow-Origin the browser
+        # withholds the response, so Allow-Origin is what decides access.
+        assert "access-control-allow-origin" not in response.headers, origin
+
+
+async def test_cors_responses_vary_by_origin(client, upstream) -> None:
+    response = await client.get("/auth/billing/plans", headers={"Origin": "https://app.test"})
+    assert response.headers["access-control-allow-origin"] == "https://app.test"
+    assert "origin" in response.headers["vary"].lower()
