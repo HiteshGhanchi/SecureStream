@@ -79,6 +79,8 @@ class Settings(BaseSettings):
     cors_allowed_origins: list[str] = []
 
     log_level: str = "INFO"
+    # Port that serves Prometheus metrics (F11); unset means no metrics server. Never the app port.
+    metrics_port: int | None = Field(default=None, ge=1, le=65535)
 
     @model_validator(mode="after")
     def default_plan_exists(self) -> Self:

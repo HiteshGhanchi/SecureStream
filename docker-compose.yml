@@ -235,6 +235,8 @@ services:
       AUTH_SERVICE_URL: http://auth:8000
       MEDIA_SERVICE_URL: http://media-service:8002
       CORS_ALLOWED_ORIGINS: '["${FRONTEND_URL:-http://localhost:5173}"]'
+      # Prometheus metrics on their own port, inside the compose network only (F11).
+      METRICS_PORT: "9464"
     command: >-
       uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
       --no-access-log --no-server-header --no-proxy-headers
@@ -242,6 +244,9 @@ services:
       - ./api-gateway:/app
     ports:
       - "8001:8001"
+    # Metrics: reachable by Prometheus inside the network, never published.
+    expose:
+      - "9464"
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/ready', timeout=3)"]

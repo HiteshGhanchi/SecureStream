@@ -2,6 +2,9 @@
 
 Every request gets an id: the client's X-Request-Id if it looks sane, otherwise a new one. It is
 sent to the upstream, returned to the client and included in every log line of the request.
+
+auth has a near-identical module (auth/app/core/observability.py). Each service is built from its own
+folder, so the code is copied rather than shared: keep the two in step.
 """
 
 import json
@@ -16,8 +19,16 @@ from typing import Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app import metrics
+from app.core.config import settings
+
+SERVICE_NAME = "api-gateway"
 REQUEST_ID_HEADER = "x-request-id"
 _VALID_REQUEST_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+# Playback URLs carry a credential in the path (/api/media/playback/<token>/...): never log it.
+_PLAYBACK_TOKEN = re.compile(r"^(/api/media/playback/)[^/]+")
+# Health checks run every few seconds; counting them is noise.
+_QUIET_PATHS = frozenset({"/health", "/ready"})
 
 request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
 
@@ -29,6 +40,7 @@ class JsonFormatter(logging.Formatter):
         entry: dict[str, Any] = {
             "ts": datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds"),
             "level": record.levelname.lower(),
+            "service": SERVICE_NAME,
             "logger": record.name,
             "msg": record.getMessage(),
             "request_id": request_id_var.get(),
@@ -54,6 +66,18 @@ def configure_logging(level: str) -> None:
         logger.propagate = True
     # One access-log line per request already covers upstream calls.
     logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+def redact_path(path: str) -> str:
+    return _PLAYBACK_TOKEN.sub(r"\1[token]", path)
+
+
+def route_label(path: str) -> str:
+    """The gateway's own routing table: `/auth/*`, `/api/media/*`, or `unmatched`."""
+    for prefix, _ in settings.routes():
+        if path == prefix or path.startswith(prefix + "/"):
+            return f"{prefix}/*"
+    return "unmatched"
 
 
 def resolve_request_id(incoming: str | None) -> str:
@@ -96,6 +120,9 @@ class RequestContextMiddleware:
         try:
             await self.app(scope, receive, send_with_id)
         finally:
+            duration = time.perf_counter() - start
+            if scope["path"] not in _QUIET_PATHS:
+                metrics.observe_request(scope["method"], route_label(scope["path"]), status, duration)
             state = scope.get("state", {})
             identity = state.get("identity")
             access_logger.info(
@@ -103,9 +130,9 @@ class RequestContextMiddleware:
                 extra={
                     "fields": {
                         "method": scope["method"],
-                        "path": scope["path"],
+                        "path": redact_path(scope["path"]),
                         "status": status,
-                        "duration_ms": round((time.perf_counter() - start) * 1000, 1),
+                        "duration_ms": round(duration * 1000, 1),
                         "client_ip": state.get("client_ip"),
                         "upstream": state.get("upstream"),
                         "company_id": getattr(identity, "company_id", None),

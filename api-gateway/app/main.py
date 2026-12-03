@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
 from starlette.responses import Response
 
-from app import security
+from app import metrics, security
 from app.core.config import settings
 from app.observability import RequestContextMiddleware, configure_logging
 from app.proxy import build_client, error_response, forward_request
@@ -34,9 +34,15 @@ METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.http_client = build_client()
-    yield
-    await app.state.http_client.aclose()
-    await redis.aclose()
+    server = metrics.start_metrics_server(settings.metrics_port) if settings.metrics_port else None
+    try:
+        yield
+    finally:
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+        await app.state.http_client.aclose()
+        await redis.aclose()
 
 
 # No docs: the gateway has no API of its own; every other path is routed upstream.
@@ -119,20 +125,27 @@ async def gateway(request: Request, path: str) -> Response:
     request.state.upstream = upstream
 
     if decoded_path.startswith(settings.playback_path_prefix) and is_public_path(decoded_path):
+        bucket = "playback"
         limits = [Limit("ip", f"gateway:rl:playback:{client_ip}", settings.rate_limit_playback)]
     elif decoded_path in settings.webhook_paths:
+        bucket = "webhook"
         limits = [Limit("ip", f"gateway:rl:webhook:{client_ip}", settings.rate_limit_webhook)]
     elif is_public_path(decoded_path):
+        bucket = "anonymous"
         limits = anonymous_limits(client_ip, settings.rate_limit_anonymous)
     else:
+        bucket = "plan"
         identity = await get_identity(request)
         request.state.identity = identity
         user_requests, company_requests = plan_limits(identity.plan)
         limits = identity_limits(identity.user_id, identity.company_id, user_requests, company_requests)
 
     decision = await rate_limiter.check(limits, request_id)
+    if decision.degraded:
+        metrics.RATE_LIMIT_FAIL_OPEN.inc()
     if not decision.allowed:
         refused_by = decision.refused_by.name if decision.refused_by else "limit"
+        metrics.RATE_LIMIT_REFUSALS.labels(bucket, refused_by).inc()
         response = error_response(429, f"Rate limit exceeded ({refused_by})", request_id)
         response.headers["Retry-After"] = str(decision.retry_after)
         return response

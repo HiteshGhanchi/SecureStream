@@ -18,6 +18,7 @@ from starlette.datastructures import Headers
 from starlette.responses import Response, StreamingResponse
 
 from app.core.config import settings
+from app.metrics import UPSTREAM_ERRORS
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +134,10 @@ async def _relay(upstream: httpx.Response, url: str) -> AsyncIterator[bytes]:
         raise
 
 
+def _upstream_name(base: str) -> str:
+    return "auth" if base == settings.auth_service_url else "media"
+
+
 async def forward_request(
     client: httpx.AsyncClient,
     request: Request,
@@ -156,12 +161,15 @@ async def forward_request(
     try:
         upstream = await client.send(upstream_request, stream=True)
     except httpx.PoolTimeout:
+        UPSTREAM_ERRORS.labels(_upstream_name(upstream_base), "busy").inc()
         logger.warning("Upstream connection pool exhausted", extra={"fields": {"upstream": upstream_base}})
         return error_response(503, "Gateway is busy, try again", request_id)
     except httpx.TimeoutException:
+        UPSTREAM_ERRORS.labels(_upstream_name(upstream_base), "timeout").inc()
         logger.warning("Upstream timed out", extra={"fields": {"upstream": upstream_base}})
         return error_response(504, "Upstream service timed out", request_id)
     except httpx.TransportError as e:
+        UPSTREAM_ERRORS.labels(_upstream_name(upstream_base), "unavailable").inc()
         logger.warning(
             "Upstream unreachable", extra={"fields": {"upstream": upstream_base, "error": type(e).__name__}}
         )
