@@ -37,7 +37,9 @@ def test_complete_sandbox_settings_are_accepted():
 @pytest.mark.parametrize(
     "change",
     [
-        {"paddle_api_key": "pdl_live_apikey_test-secret-not-real"},  # live payments are not allowed this round
+        {
+            "paddle_api_key": "pdl_live_apikey_test-secret-not-real"
+        },  # live payments are not allowed this round
         {"paddle_api_key": None},
         {"paddle_client_token": "live_abc"},
         {"paddle_price_ids": {"pro": "pri_1"}},
