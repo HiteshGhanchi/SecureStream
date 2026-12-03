@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { OutgoingEvent, UploadedEvent } from '../src/events'
-import { backoffMs, handleUploaded, type JobDeps } from '../src/job'
+import { backoffMs, clearTempDir, handleUploaded, type JobDeps } from '../src/job'
 import { handleMessage } from '../src/consume'
 import { requestIdFrom, toKafkaMessage } from '../src/headers'
 import { createLogger, silentLogger } from '../src/log'
@@ -329,5 +329,20 @@ describe('metrics', () => {
         expect(Object.keys(v.labels ?? {}).filter((n) => forbidden.includes(n)), metric.name).toEqual([])
       }
     }
+  })
+})
+
+describe('clearTempDir', () => {
+  it('removes work directories an interrupted run left behind, keeping the directory itself', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'scratch-'))
+    await mkdir(path.join(dir, 'video-1-abc', 'hls'), { recursive: true })
+    await writeFile(path.join(dir, 'video-1-abc', 'source'), 'partial')
+    await writeFile(path.join(dir, 'stray'), 'x')
+    expect(await clearTempDir(dir)).toBe(2)
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('does nothing when the directory does not exist yet', async () => {
+    expect(await clearTempDir(path.join(os.tmpdir(), `missing-${Date.now()}`))).toBe(0)
   })
 })

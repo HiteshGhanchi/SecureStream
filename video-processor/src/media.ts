@@ -95,7 +95,7 @@ interface ProbeJson {
     codec_type?: string
     width?: number
     height?: number
-    r_frame_rate?: string
+    avg_frame_rate?: string
     disposition?: { attached_pic?: number }
   }[]
   format?: { duration?: string }
@@ -117,7 +117,9 @@ export function parseProbe(json: string, maxDurationSeconds: number): ProbeResul
   if (Math.max(video.width, video.height) > MAX_DIMENSION || video.width * video.height > MAX_PIXELS) {
     throw new PermanentError('invalid_media', 'The video is larger than 8K')
   }
-  if (frameRate(video.r_frame_rate) > MAX_FRAME_RATE) {
+  // avg_frame_rate, not r_frame_rate: r_frame_rate is a timebase guess, 1000/1 for a WebM from a
+  // browser's MediaRecorder (uneven timestamps, no DefaultDuration). 0/0 (unknown) skips the cap.
+  if (frameRate(video.avg_frame_rate) > MAX_FRAME_RATE) {
     throw new PermanentError('invalid_media', `The video has more than ${MAX_FRAME_RATE} frames per second`)
   }
   const duration = Number(data.format?.duration)
@@ -133,7 +135,7 @@ export function parseProbe(json: string, maxDurationSeconds: number): ProbeResul
   }
 }
 
-/** ffprobe's "30000/1001" as a number; 0 when absent or unreadable (the cap then does not apply). */
+/** ffprobe's "30000/1001" as a number; 0 when absent, 0/0 or unreadable (the cap then does not apply). */
 function frameRate(value: string | undefined): number {
   if (!value) return 0
   const [num, den = '1'] = value.split('/')

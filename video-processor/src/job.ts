@@ -1,7 +1,7 @@
 // Processing one video.uploaded event. At least once: a redelivered event finds the finished
 // rendition and only republishes the result. Permanent problems (not a video, too long, upload
 // gone) fail at once; anything else is retried with backoff, then dead-lettered.
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type { Config } from './config'
 import { envelope, type Publish, type UploadedEvent } from './events'
@@ -174,4 +174,21 @@ async function runAttempts(
       await sleep(delay, signal)
     }
   }
+}
+
+/**
+ * Removes what earlier runs left in the scratch directory. A job cleans up after itself, but not
+ * when the process is killed (SIGKILL, or the memory limit), and the directory is a volume that
+ * outlives the container. Call it before consuming: each container runs one consumer, so nothing
+ * in it belongs to a running job. The directory itself is kept (it is the volume's mount point).
+ */
+export async function clearTempDir(dir: string): Promise<number> {
+  let entries: string[]
+  try {
+    entries = await readdir(dir)
+  } catch {
+    return 0
+  }
+  await Promise.all(entries.map((entry) => rm(path.join(dir, entry), { recursive: true, force: true })))
+  return entries.length
 }

@@ -3,6 +3,7 @@
 import 'dotenv/config'
 import { loadConfig } from './config'
 import { handleMessage } from './consume'
+import { clearTempDir } from './job'
 import { createConsumer, createKafka, createPublisher } from './kafka'
 import { createLogger } from './log'
 import { AbortedError, probe, transcode, type ProbeResult } from './media'
@@ -18,6 +19,8 @@ let ready = false
 const metricsServer = config.METRICS_PORT ? startMetricsServer(config.METRICS_PORT, () => ready) : undefined
 
 async function main(): Promise<void> {
+  const leftovers = await clearTempDir(config.TEMP_DIR)
+  if (leftovers > 0) log.warn('removed work directories left by an earlier run', { count: leftovers })
   const kafka = createKafka(config)
   const publisher = await createPublisher(kafka)
   const consumer = createConsumer(kafka, config)
