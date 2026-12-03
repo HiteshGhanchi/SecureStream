@@ -18,6 +18,7 @@ export const LOGIN_ERRORS: Record<string, string> = {
   idp_timeout: 'Your company sign-in did not answer in time. Try again.',
   idp_unavailable: 'Your company sign-in is unavailable right now. Try again shortly.',
   sso_not_configured: 'Single sign-on is not set up for your company any more. Sign in again to get an email link.',
+  seat_limit: 'Your company has no free seat for a new member. Ask a company admin to free one or choose a bigger plan.',
   login_failed: 'Signing in failed. Try again.',
 }
 

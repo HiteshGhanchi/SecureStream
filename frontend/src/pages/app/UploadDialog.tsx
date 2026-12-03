@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'rea
 import { Dialog } from '../../components/Dialog'
 import { TextAreaField, TextField } from '../../components/Field'
 import { Notice } from '../../components/ui'
-import { messageOf } from '../../lib/errors'
+import { hasRole, useMe } from '../../auth/SessionContext'
+import { errorWithPlanHint } from '../../lib/limits'
+import { MANAGERS } from '../../lib/types'
 import { formatBytes } from '../../lib/format'
 import type { Video } from '../../lib/types'
 import { uploadVideo } from '../../lib/upload'
@@ -25,6 +27,8 @@ export function UploadDialog({ open, onClose, onUploaded }: Props) {
 }
 
 function UploadForm({ onDone }: { onDone: (video: Video) => void }) {
+  const me = useMe()
+  const canManageBilling = hasRole(me.user.role, MANAGERS)
   const [file, setFile] = useState<File | null>(null)
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
@@ -65,7 +69,7 @@ function UploadForm({ onDone }: { onDone: (video: Video) => void }) {
       onDone(video)
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') setError('Upload cancelled.')
-      else setError(messageOf(err))
+      else setError(errorWithPlanHint(err, canManageBilling))
       setProgress(null)
     }
   }

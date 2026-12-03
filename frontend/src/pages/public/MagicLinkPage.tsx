@@ -11,6 +11,7 @@ const CONSUME_ERRORS: Record<string, string> = {
   invalid: 'This link has expired or was already used. Request a new one.',
   sso_required: 'Your company signs in with single sign-on. Sign in with your work email to be taken there.',
   account_disabled: 'This account has been deactivated. Ask your company administrator.',
+  seat_limit: 'Your company has no free seat for a new member. Ask a company admin to free one or choose a bigger plan.',
 }
 
 // A link works once. React runs effects twice in development, so remember tokens already sent.

@@ -4,7 +4,7 @@ import { Dialog } from '../../components/Dialog'
 import { SelectField, TextField } from '../../components/Field'
 import { Loadable, Notice, PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
-import { messageOf } from '../../lib/errors'
+import { errorWithPlanHint } from '../../lib/limits'
 import { formatDateTime } from '../../lib/format'
 import type { Role, User } from '../../lib/types'
 import { useResource } from '../../lib/useResource'
@@ -28,7 +28,7 @@ export function UsersPage() {
       if (change.is_active === false) setNotice(`${user.email} is deactivated. Their sessions are ended; open pages stop working within 10 minutes.`)
       if (change.role) setNotice(`${user.email} is now ${ROLE_LABELS[change.role].toLowerCase()}. It applies at their next sign-in or within 10 minutes.`)
     } catch (err) {
-      setError(messageOf(err))
+      setError(errorWithPlanHint(err, true))
     }
   }
 
@@ -163,7 +163,7 @@ function InviteForm({ domain, roles, onInvited }: { domain: string; roles: Role[
       const res = await api<{ user: User }>('/auth/company/users', { method: 'POST', body: { email: email.trim(), role } })
       onInvited(res.user)
     } catch (err) {
-      setError(messageOf(err))
+      setError(errorWithPlanHint(err, true))
     } finally {
       setBusy(false)
     }

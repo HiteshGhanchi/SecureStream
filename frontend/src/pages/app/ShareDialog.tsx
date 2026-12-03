@@ -3,7 +3,9 @@ import { Dialog } from '../../components/Dialog'
 import { TextAreaField, TextField } from '../../components/Field'
 import { Notice } from '../../components/ui'
 import { api } from '../../lib/api'
-import { messageOf } from '../../lib/errors'
+import { hasRole, useMe } from '../../auth/SessionContext'
+import { errorWithPlanHint } from '../../lib/limits'
+import { MANAGERS } from '../../lib/types'
 import { toLocalInputValue } from '../../lib/format'
 import type { Share } from '../../lib/types'
 
@@ -33,6 +35,8 @@ export function ShareDialog({ videoId, open, onClose, onShared }: Props) {
 }
 
 function ShareForm({ videoId, onShared, onClose }: { videoId: string; onShared: (shares: Share[]) => void; onClose: () => void }) {
+  const me = useMe()
+  const canManageBilling = hasRole(me.user.role, MANAGERS)
   const [emails, setEmails] = useState('')
   const [expires, setExpires] = useState('')
   const [maxViews, setMaxViews] = useState('')
@@ -62,7 +66,7 @@ function ShareForm({ videoId, onShared, onClose }: { videoId: string; onShared: 
       setCreated(res.shares)
       onShared(res.shares)
     } catch (err) {
-      setError(messageOf(err))
+      setError(errorWithPlanHint(err, canManageBilling))
     } finally {
       setBusy(false)
     }
