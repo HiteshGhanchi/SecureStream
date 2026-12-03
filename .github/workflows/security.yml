@@ -102,6 +102,7 @@ jobs:
       - name: "Report: build-only and third-party images"
         if: always()
         run: |
+          set -o pipefail
           echo '## Third-party and build-only images (fixable HIGH and CRITICAL, report only)' >> "$GITHUB_STEP_SUMMARY"
           for image in securestream-media-migrate $(docker compose --profile observability config --images | grep -v '^securestream-' | sort -u); do
             count=$(docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache/trivy" \

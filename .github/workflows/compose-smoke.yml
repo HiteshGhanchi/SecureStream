@@ -66,7 +66,8 @@ jobs:
             -H 'Content-Type: application/json' http://localhost:8001/auth/signup)" = "413"
           # Every app container runs as non-root on a read-only filesystem.
           for service in auth api-gateway media-service media-worker video-processor frontend; do
-            test "$(docker compose exec -T "$service" id -u)" != 0
+            uid="$(docker compose exec -T "$service" id -u)"
+            test -n "$uid" && test "$uid" != 0
             test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$(docker compose ps -q "$service")")" = true
           done
 
