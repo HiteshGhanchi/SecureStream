@@ -4,7 +4,7 @@ Secure, traceable video links for companies. Send a confidential video to anyone
 inside or outside your company: every viewer is identified, every view is measured,
 and a leaked copy can be traced back to the person who leaked it.
 
-> Status: early development (F0, F1 and F2 done). **Start with [`docs/ROADMAP.md`](docs/ROADMAP.md)**:
+> Status: early development (F0 to F9 done; F7b deferred). **Start with [`docs/ROADMAP.md`](docs/ROADMAP.md)**:
 > the product, the feature plan and its status, known bugs, and how we work.
 > Key technical decisions are in [`docs/adr/`](docs/adr/).
 
@@ -16,7 +16,7 @@ and a leaked copy can be traced back to the person who leaked it.
 | [`api-gateway/`](api-gateway/API_README.md) | Token check, rate limits, routing to auth and media | Python, FastAPI, Redis | Working |
 | [`media-service/`](media-service/MEDIA_README.md) | Videos, uploads, library, secure playback, share links with email codes, viewer analytics; outbox relay and result consumer (`media-worker`) | TypeScript, Express, Prisma, Kafka | Working |
 | [`video-processor/`](video-processor/PROCESSOR_README.md) | Kafka worker: validates uploads, transcodes to an HLS ladder (1080p/720p/360p) with poster and thumbnail | TypeScript, Kafka, FFmpeg | Working |
-| `frontend/` | Old React app (from StreamFlow) | React, Vite, hls.js | Reference only, does not build; replaced by a new app written from scratch in F9 |
+| [`frontend/`](frontend/README.md) | Product UI: landing, sign-in, library, upload, watch page, sharing, admin, recipient page | React, Vite, React Router, hls.js, TypeScript | Working |
 | `keycloak/` | Dev-only identity provider for sample tenant companies | Keycloak | Realms `companya`, `companyb` |
 | `infra/` | Dev infrastructure config (object storage credentials) | SeaweedFS | Dev only |
 
@@ -35,6 +35,7 @@ make setup      # per-service virtualenvs + npm install (needed for tests and li
 make up         # build and start everything; waits until all services are healthy
 make test       # unit tests, then integration tests against the compose databases
 make lint       # ruff + mypy (Python), eslint + tsc (TypeScript)
+make e2e        # browser tests of the whole product against the running stack (needs make up)
 make help       # every command
 ```
 
@@ -51,6 +52,7 @@ make test AUTH_DB_PORT=55432
 
 | URL | What |
 |---|---|
+| http://localhost:5173 | The app (production build behind nginx; for live reload see [`frontend/README.md`](frontend/README.md)) |
 | http://localhost:8001 | API gateway, the only API entry point (`/auth/*`, `/api/media/*`) |
 | http://localhost:8080 | Keycloak admin (dev credentials `admin` / `admin`) |
 | http://localhost:8025 | Mailpit: every email the stack sends (share invitations, one-time codes) |

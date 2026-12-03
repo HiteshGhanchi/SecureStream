@@ -4,7 +4,7 @@ This file is the single source of truth for what we are building, in what order,
 and how we work. Anyone who clones the repo (on any machine, human or tool) should
 be able to pick up the next feature from here without any other context.
 
-Last updated: 2026-11-30 (F0 to F8 done; F7b deferred).
+Last updated: 2026-12-03 (F0 to F9 done; F7b deferred).
 
 ---
 
@@ -62,6 +62,7 @@ Decisions behind this are in [`docs/adr/`](adr/):
 | [0006](adr/0006-billing-placement-and-provider.md) | Billing lives in `auth`; Paddle behind a provider interface |
 | [0007](adr/0007-gateway-rate-limits.md) | Rate limits per user and company by plan, per IP when anonymous; fail open without Redis |
 | [0008](adr/0008-onboarding-and-tenancy.md) | Self-serve signup by magic link, DNS domain ownership, join on verified domains, invitations as pre-created accounts |
+| [0009](adr/0009-frontend-app.md) | Frontend: static SPA calling the gateway directly; access token in memory, refresh token in a rotating httpOnly cookie; watermark drawn by the page |
 
 ## 3. Feature plan
 
@@ -81,8 +82,8 @@ Do them in this order; the "needs" column is the hard dependency.
 | F7 | Secure playback and share links | F6 | **Done** |
 | F7b | Leak tracing (first to cut if short on time) | F7 | Deferred |
 | F8 | Roles, onboarding, admin | F3a | **Done** |
-| F9 | Frontend (product UI) | F7, F8 | Next |
-| F10 | Billing with Paddle (sandbox) | F8, F9 | |
+| F9 | Frontend (product UI) | F7, F8 | **Done** |
+| F10 | Billing with Paddle (sandbox) | F8, F9 | Next |
 | F11 | Observability | F5 | |
 | F12 | Security hardening | all | |
 | F13 | Production readiness (still local) | all | |
@@ -261,7 +262,7 @@ accept access tokens with audience `auth` (added to the token audience list). Ve
 running stack: SSO with the encrypted secret, signup to a verified domain with invited creator and
 viewer, media enforcing the viewer role, IdP connect and disconnect, deactivation, and CSRF.
 
-### F9. Frontend
+### F9. Frontend (done)
 A new app written from scratch (decided 2026-11-29). The StreamFlow app copied into
 `frontend/` in F1 is not built on or copied from; it is deleted when the new app lands.
 Add the frontend CI workflow (lint, type check, tests, build) with the new app.
@@ -282,6 +283,29 @@ The new app covers:
 - Accessibility basics, responsive, loading and error states.
 - Playwright end to end: sign in through dev Keycloak, upload a small video, wait for
   ready, play it, share it, open the link as a recipient.
+
+Done (details in [`frontend/README.md`](../frontend/README.md), decisions in [ADR 0009](adr/0009-frontend-app.md)).
+The copied StreamFlow app is deleted; `frontend/` is the new app only (React 19, Vite, React Router
+in library mode, hls.js, TypeScript), and its CI workflow is in place. Differences from the plan:
+the upload is one presigned POST (F4) with progress from XMLHttpRequest, not multipart; the library
+polls every 5 seconds while anything is uploading, queued or processing; the plan page shows the
+current plan only, and the landing page lists plans without prices (plan changes and prices come
+with F10). Sessions: the access token stays in memory, the refresh cookie rotates, and sign-out in
+one tab signs out the others. The player draws the moving watermark, restarts quietly when a token
+or segment URL expires, and sends heartbeats. Recipients verify a code and watch from `/s/:slug`.
+Found and fixed on the way: the gateway's shared HTTP client kept a cookie jar (section 4, API
+gateway). A code review then found and fixed: a magic-link sign-in racing the start-up refresh (a
+late 401 could clear the new session), an open-redirect bypass of `?next=` with tab or new-line
+characters, heartbeats silently refused once the 5-minute playback token expired, several restarts
+from one expiry, a player left running after unmount, uploads continuing after the dialog closed,
+share limits above the backend's (20 recipients, 500-character message), and a CSP that blocked
+Safari's native HLS. Verified: 35 unit tests (`npm test`); a Playwright journey against the running
+stack (`make e2e`, about 20 seconds locally) that signs in through dev Keycloak, uploads, waits for
+Ready, plays, shares, reads the invitation and code from Mailpit, revokes, and checks that another
+company gets "Video not found"; the production image builds and serves the app behind a CSP. Known
+limitations, stated in the README: the app needs HTTPS outside `localhost` (cross-tab refresh
+locking), Firefox and Safari ignore the fullscreen restriction so their native fullscreen shows no
+watermark, and the app and API must share a site for the refresh cookie to work.
 
 ### F10. Billing (Paddle sandbox)
 Plans as data with limits (storage GB, transcode minutes/month, seats, active links,
@@ -347,7 +371,12 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
   replace with `KC_HOSTNAME` plus a backchannel URL (F3b, with moving the callback behind the gateway).
 - [ ] Docker image runs the seed and `--reload` on every start (dev only; F13 adds a prod image).
 
-### API gateway (all F3b)
+### API gateway (F3b, except where marked)
+- [x] **Shared HTTP client kept a cookie jar**: the refresh cookie auth set for one visitor was sent
+  upstream with every later request, so a visitor with no cookie got the last signed-in user's
+  session (F9). Fixed in `api-gateway/app/proxy.py` with a cookie jar that stores nothing; regression
+  tests in `api-gateway/tests/test_gateway.py`, and compose-smoke checks that `/auth/refresh` without
+  a cookie answers 401.
 - [x] New HTTP client per request; default 5 s timeout; slow upstreams give 500 not 504, down upstreams 500 not 502.
 - [x] Buffers whole request and response bodies.
 - [x] Collapses multiple `Set-Cookie` headers into one.
@@ -381,14 +410,14 @@ Found in a full review of both codebases on 2026-11-27. Tick them off as they ar
 - [x] `fluent-ffmpeg` deprecated; both `ffmpeg-static` and system ffmpeg bundled (F5).
 - [x] KafkaJS unmaintained since Feb 2023 (F5: switch client).
 
-### frontend (old StreamFlow app; replaced in F9, so none of these are fixed)
-Won't fix: the whole app is rewritten from scratch in F9 and the old one deleted.
-- [ ] `npm run build` fails with 8 TypeScript errors: imports from `./contexts/` (folder is `context/`),
-  undefined `initializeApp()`, two type-only imports, wrong props in `DashboardPage` and `VideoWatchPage` (won't fix, F9).
-- [ ] `/api/config` gives the browser `http://keycloak:8080` (container hostname) (won't fix: the old backend route goes in F4, the new app talks to `/auth/*`).
-- [ ] Vite proxy targets `localhost` inside the container (won't fix, F9).
-- [ ] Pages (Landing, Dashboard, Watch, Profile) aren't wired into `App.tsx`; Keycloak token never refreshed (F9).
-- [ ] Public HLS bucket in the old setup (fixed by design: buckets are private; playback in F7).
+### frontend (old StreamFlow app, deleted in F9)
+The old app was deleted when the new one landed in F9. The items below no longer apply.
+- `npm run build` failed with 8 TypeScript errors (imports from `./contexts/`, undefined `initializeApp()`,
+  type-only imports, wrong props in `DashboardPage` and `VideoWatchPage`).
+- `/api/config` gave the browser `http://keycloak:8080` (container hostname).
+- Vite proxy targeted `localhost` inside the container.
+- Pages (Landing, Dashboard, Watch, Profile) were not wired into `App.tsx`, and the Keycloak token was never refreshed.
+- Public HLS bucket in the old setup (buckets are private by design since F4; playback in F7).
 
 ### Already fixed
 - [x] media-postgres port clash and shared volume (F0).
