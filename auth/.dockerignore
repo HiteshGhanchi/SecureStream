@@ -7,3 +7,5 @@ venv/
 .env.*
 tests/
 .keys/
+.mypy_cache/
+.ruff_cache/

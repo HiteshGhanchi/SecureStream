@@ -53,6 +53,9 @@ jobs:
           # FFmpeg is present and the temp directory is writable by the runtime user.
           docker run --rm --entrypoint sh video-processor:ci -c \
             'ffmpeg -version > /dev/null && ffprobe -version > /dev/null && touch /app/temp/probe && test "$(id -u)" != 0'
+          # Read-only and without capabilities, as compose runs it; no package managers inside.
+          docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint sh video-processor:ci -c \
+            '! command -v npm && ! command -v npx && ! command -v yarn && ! touch /app/probe 2>/dev/null'
           # Without configuration the worker must refuse to start, naming what is missing.
           if docker run --rm video-processor:ci > out.log 2>&1; then
             echo "worker started without configuration"; cat out.log; exit 1

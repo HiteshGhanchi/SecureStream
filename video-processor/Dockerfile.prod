@@ -1,4 +1,4 @@
-FROM node:24-alpine AS build
+FROM node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
@@ -6,19 +6,26 @@ COPY tsconfig.json ./
 COPY src ./src
 RUN npm run build
 
-FROM node:24-alpine AS runtime
+FROM node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+# Install scripts stay off, except the Kafka client's: it downloads its prebuilt librdkafka binding.
+RUN npm ci --omit=dev --ignore-scripts \
+ && npm rebuild @confluentinc/kafka-javascript
+
+# No package managers at runtime (F12); files are owned by root and the process runs as node.
+FROM node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS runtime
 # System FFmpeg (x264 and AAC); the processor spawns ffmpeg and ffprobe directly.
-RUN apk add --no-cache ffmpeg
+RUN apk upgrade --no-cache && apk add --no-cache ffmpeg \
+ && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+           /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v*
 ENV NODE_ENV=production \
     FFMPEG_PATH=/usr/bin/ffmpeg \
     FFPROBE_PATH=/usr/bin/ffprobe \
     TEMP_DIR=/app/temp
 WORKDIR /app
-COPY package.json package-lock.json ./
-# Install scripts stay off, except the Kafka client's: it downloads its prebuilt librdkafka binding.
-RUN npm ci --omit=dev --ignore-scripts \
- && npm rebuild @confluentinc/kafka-javascript \
- && npm cache clean --force
+COPY package.json ./
+COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 # Scratch space for downloads and HLS output, writable by the runtime user. Each job uses its own
 # subdirectory and removes it when done.

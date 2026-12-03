@@ -57,3 +57,13 @@ jobs:
 
       - name: Tests
         run: pytest -v
+
+      - name: Production image builds
+        run: docker build -t api-gateway:ci .
+
+      - name: Production image runs unprivileged without pip
+        run: |
+          hardened="--rm --read-only --cap-drop ALL --security-opt no-new-privileges"
+          test "$(docker run $hardened api-gateway:ci id -u)" = 10001
+          if docker run $hardened api-gateway:ci python -m pip --version; then echo "pip is in the image"; exit 1; fi
+          docker run $hardened api-gateway:ci python -c "import app.main"

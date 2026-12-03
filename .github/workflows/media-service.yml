@@ -70,3 +70,14 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Production image builds
+        run: docker build --target runtime -t media-service:ci .
+
+      - name: Production image runs unprivileged without package managers
+        run: |
+          hardened="--rm --read-only --cap-drop ALL --security-opt no-new-privileges"
+          test "$(docker run $hardened media-service:ci id -u)" != 0
+          docker run $hardened media-service:ci sh -c '! command -v npm && ! command -v npx && ! command -v yarn && ! command -v corepack'
+          # The native Kafka client loads (its binary was fetched despite --ignore-scripts).
+          docker run $hardened media-service:ci node -e "require('@confluentinc/kafka-javascript')"

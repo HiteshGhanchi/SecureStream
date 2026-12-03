@@ -6,3 +6,5 @@ venv/
 .env
 .env.*
 tests/
+.mypy_cache/
+.ruff_cache/

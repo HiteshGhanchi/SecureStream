@@ -79,3 +79,14 @@ jobs:
 
       - name: Integration tests
         run: pytest -v -m integration
+
+      - name: Production image builds
+        run: docker build -t auth:ci .
+
+      - name: Production image runs unprivileged without pip
+        run: |
+          hardened="--rm --read-only --cap-drop ALL --security-opt no-new-privileges"
+          test "$(docker run $hardened --entrypoint id auth:ci -u)" = 10001
+          if docker run $hardened --entrypoint python auth:ci -m pip --version; then echo "pip is in the image"; exit 1; fi
+          # The signing key directory is the one writable path.
+          docker run $hardened --entrypoint sh auth:ci -c 'touch /keys/probe && ! touch /app/probe 2>/dev/null'
