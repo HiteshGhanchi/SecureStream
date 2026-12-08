@@ -54,8 +54,10 @@ Base images:
   reported: every severity for lockfiles, and the third-party and build-only images.
 - **Exceptions** live in `.trivyignore.yaml`. Each has an id, a path or purl, a statement of why it is
   not exploitable and what removes it, and an expiry at most 90 days away. An expired entry fails the
-  workflow. There are 18 node-tar advisories (build-time only, expires 2027-03-01) and one cross-spawn
-  advisory (dev only, Windows only, expires 2026-12-19).
+  workflow. There are 18 node-tar advisories, scoped by purl (`pkg:npm/tar@7.5.24`) and by paths
+  (`media-service/package-lock.json`, `video-processor/package-lock.json`, `app/node_modules/tar/package.json`).
+  They are build-time only and expire 2027-03-01. Other `tar` versions and paths are still reported. There
+  is also one cross-spawn advisory (dev only, Windows only, expires 2026-12-19).
 - **Images.** Bases are pinned by version and digest: `python:3.12.16-slim-trixie`,
   `node:24.23.0-alpine3.24` and `nginxinc/nginx-unprivileged:1.31.7-alpine3.24`. OS packages are
   upgraded at build. Runtime images have no pip (Python) and no npm, npx, corepack or yarn (Node).

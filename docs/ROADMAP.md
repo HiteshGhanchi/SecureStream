@@ -344,7 +344,7 @@ What was delivered:
   `style-src 'unsafe-inline'` stays until the Paddle overlay has been checked in a sandbox browser.
 - **CORS and CSRF origins** are validated at start-up: exact origins only. The gateway's CORS allows
   only the methods and headers the app uses.
-- **Input limits.** Gateway: 431, 414, 413, 411 and 415 responses, and a 16 KiB h11 buffer. Auth: a
+- **Input limits.** Gateway: 431, 414, 413, 411 and 415 responses, 400 for a request with both Content-Length and Transfer-Encoding or a body that does not match its Content-Length, and a 32 KiB h11 buffer. Auth: a
   64 KiB body cap, and bounds on path and query parameters. media-service: a 64 KiB JSON limit, server
   timeouts, and share lists capped at 500.
 - **Processor.** ffprobe and ffmpeg accept only local files and the mov and matroska demuxers. Caps on
@@ -378,8 +378,8 @@ Bugs found and fixed:
 Tenancy suites (`make test-tenancy`): media-service's `tests/tenancy.int.test.ts` has 18 tests (10
 id-route cases, lists and usage, and a coverage test that fails when a new `:param` route has no case);
 auth's `tests/test_tenancy_integration.py` has 9. The e2e journey's step 8 calls nine routes through the
-gateway with Company B's token. Test totals after F12: auth 277, gateway 139, media-service integration
-115 (97 existing and 18 tenancy), video-processor 61, and e2e 3 of 3 against the hardened stack.
+gateway with Company B's token. Test totals after F12: auth 298, gateway 141, media-service integration
+116 (18 of them cross-tenant), video-processor 64, and e2e 3 of 3 against the hardened stack.
 
 Follow-ups, with dates:
 - cross-spawn in media-service (7.0.6, dev only) to a fixed 7.1.x on or after 2026-12-12. Its
@@ -391,8 +391,7 @@ Follow-ups, with dates:
 Deferred, not F12: HSTS and `upgrade-insecure-requests` (deploy, at the TLS edge; `HSTS_SECONDS` is 0 in
 dev); removing `style-src 'unsafe-inline'` after the Paddle check; DNS rebinding in the OIDC guard;
 authentication for Redis and Kafka; per-company storage keys; egress filtering; and the F13 items (no
-`--reload` or seed in the auth image, uvicorn workers and `--limit-concurrency`, secrets as files, a
-configurable processor memory limit). The full list is in
+`--reload` or seed in the auth image, uvicorn workers and `--limit-concurrency`, secrets as files). The full list is in
 [`docs/THREAT_MODEL.md`](THREAT_MODEL.md), section 7.
 
 ### F13. Production readiness (still local)

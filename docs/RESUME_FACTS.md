@@ -73,10 +73,10 @@ Test counts after F12 (the last run on 2026-12-03):
 
 | Suite | Result |
 |---|---|
-| auth (pytest) | 277 passed |
-| api-gateway (pytest) | 139 passed |
-| media-service integration (vitest) | 115 passed: 97 existing, 18 cross-tenant |
-| video-processor (vitest) | 61 passed |
+| auth (pytest) | 298 passed |
+| api-gateway (pytest) | 141 passed |
+| media-service integration (vitest) | 116 passed, 18 of them cross-tenant |
+| video-processor (vitest) | 64 passed |
 | frontend end to end (Playwright, against the hardened stack) | 3 of 3 passed |
 
 The cross-tenant suites are `media-service/tests/tenancy.int.test.ts` (18 tests) and
