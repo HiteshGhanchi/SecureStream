@@ -157,7 +157,7 @@ describe('lists and totals contain only the caller company', () => {
 describe('coverage', () => {
   function paramRoutes(router: Router): string[] {
     const found: string[] = []
-    for (const layer of router.stack as { route?: { path: string; methods: Record<string, boolean> } }[]) {
+    for (const layer of router.stack as unknown as { route?: { path: string; methods: Record<string, boolean> } }[]) {
       if (!layer.route || !layer.route.path.includes(':')) continue
       for (const method of Object.keys(layer.route.methods)) found.push(`${method} ${layer.route.path}`)
     }
