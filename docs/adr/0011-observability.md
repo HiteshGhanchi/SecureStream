@@ -130,14 +130,14 @@ this one covers that case.
 passes `traceparent` through, and Kafka headers can carry it. When tracing is added (the deploy
 round), the gateway must start new traces for untrusted clients instead of passing theirs on.
 
-**Dashboards and alerts.** Prometheus v3.16.0 and Grafana 13.3.1 run only under the compose profile
+**Dashboards and alerts.** Prometheus v3.16.0 and Grafana 13.3.2 run only under the compose profile
 `observability` (`make obs-up`). Both bind to `127.0.0.1`. Grafana has a provisioned Prometheus
 datasource and one dashboard, read-only for anonymous visitors. Alert rules are in
 `infra/observability/prometheus/alerts.yml`, with unit tests in `alerts.test.yml`. Both are checked by
 promtool in CI. There is no Alertmanager.
 
-Follow-up: move Grafana to 13.3.2 (it has CVE fixes), and Prometheus to its next patch release once
-the release is two weeks old (on or after 2026-12-08).
+Grafana moved to 13.3.2 (CVE fixes) on 2026-12-09. Follow-up: move Prometheus to its next 3.16 patch
+release once that release is two weeks old (none exists yet on 2026-12-09).
 
 ## Consequences
 

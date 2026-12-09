@@ -457,7 +457,7 @@ services:
 
   grafana:
     security_opt: ["no-new-privileges:true"]
-    image: grafana/grafana:13.3.1
+    image: grafana/grafana:13.3.2
     profiles: [observability]
     environment:
       # Dev-only default. Anonymous visitors can view dashboards; sign in as admin to edit.
