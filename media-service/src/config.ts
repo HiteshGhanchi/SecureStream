@@ -1,6 +1,7 @@
 // Typed configuration, validated once at start-up: a missing or malformed variable stops the
 // process with a list of every problem instead of failing on the first request.
 import { z } from 'zod'
+import { applyFileEnv } from './file-env.js'
 
 const csv = z
   .string()
@@ -94,7 +95,7 @@ export class ConfigError extends Error {}
 
 function parse<T extends z.ZodType>(target: T, env: Record<string, string | undefined>): z.infer<T> {
   // Treat empty strings as unset, so `FOO=` in an env file means "use the default".
-  const cleaned = Object.fromEntries(Object.entries(env).filter(([, value]) => value !== undefined && value !== ''))
+  const cleaned = Object.fromEntries(Object.entries(applyFileEnv(env)).filter(([, value]) => value !== undefined && value !== ''))
   const result = target.safeParse(cleaned)
   if (!result.success) {
     const problems = result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`)
