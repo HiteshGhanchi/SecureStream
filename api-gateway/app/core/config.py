@@ -3,6 +3,7 @@ from typing import Self
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.file_env import apply_file_env
 from app.core.origins import validate_origins
 
 
@@ -114,4 +115,6 @@ class Settings(BaseSettings):
         return sorted(routes, key=lambda route: len(route[0]), reverse=True)
 
 
+# Secrets as files (`NAME_FILE`) are read before the settings, see file_env.py.
+apply_file_env()
 settings = Settings()
