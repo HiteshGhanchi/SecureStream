@@ -22,7 +22,7 @@ Upload goes to private storage; a processor transcodes to an HLS ladder (1080p/7
 Visual and UX pass only: routes, API calls, auth and billing logic stay as they are. Self-hosted assets only (the nginx CSP has no font or third-party media origins; media-src allows 'self'). No new dependencies without a reason. Pricing figures are not shown on the public pages (they come from billing).
 
 ## Brand Commitments
-Name: SecureStream. Calm, premium, editorial identity inspired in feel (not in assets) by claude.com. Must not reuse Anthropic's or Claude's name, logo, fonts, illustrations, copy or exact colours.
+Name: SecureStream. Calm, premium, editorial identity. Every name, logo, font, illustration, line of copy and colour is our own; nothing is borrowed from another brand.
 
 ## Evidence on Hand
 No customers, testimonials or benchmarks exist; none are shown. The landing page demo video is a real recording of this product (seeded dev data).
