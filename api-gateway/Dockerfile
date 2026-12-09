@@ -23,7 +23,9 @@ EXPOSE 8001
 
 # The gateway writes its own JSON access log and resolves client IPs itself (TRUSTED_PROXIES).
 # h11 explicitly: the request limits (app/limits.py) rely on its parsing. Its buffer is above the
-# 16 KiB header limit, so oversized headers get the gateway's 431.
+# 16 KiB header limit, so oversized headers get the gateway's 431. One worker per container (each
+# process serves its own metrics port); past the concurrency limit uvicorn answers 503 itself.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", \
      "--no-access-log", "--no-server-header", "--no-proxy-headers", \
-     "--http", "h11", "--h11-max-incomplete-event-size", "32768"]
+     "--http", "h11", "--h11-max-incomplete-event-size", "32768", \
+     "--limit-concurrency", "1024", "--timeout-graceful-shutdown", "20"]
