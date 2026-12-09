@@ -2,6 +2,8 @@
 SHELL := /bin/bash
 PY_SERVICES := auth api-gateway
 COMPOSE := docker compose
+# The local production stack (F13, docker-compose.prod.yml). Its own project, so its volumes are apart from dev.
+COMPOSE_PROD := docker compose -f docker-compose.prod.yml
 # Python 3.12 interpreter for the virtualenvs (override: make setup PYTHON=python3.12).
 PYTHON ?= python3
 
@@ -12,7 +14,8 @@ MEDIA_DB_PORT ?= 5433
 MEDIA_TEST_DB := postgresql://postgres:postgres@localhost:$(MEDIA_DB_PORT)/mediastream_test
 
 .DEFAULT_GOAL := help
-.PHONY: help setup up down reset logs ps test test-unit test-integration e2e lint fmt hooks obs-up obs-check trace scan test-tenancy
+.PHONY: help setup up down reset logs ps test test-unit test-integration e2e lint fmt hooks obs-up obs-check trace scan test-tenancy \
+	prod-secrets prod-config-check prod-up prod-down prod-reset prod-ps prod-logs prod-obs-up backup prod-backup restore
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -103,6 +106,43 @@ scan: ## The security workflow's gates locally: lockfiles, Dockerfiles, then the
 		$(TRIVY) image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
 			--ignorefile .trivyignore.yaml $$image || exit 1; \
 	done
+
+prod-secrets: ## Generate the local production stack's secrets into .secrets/prod/ (never overwrites)
+	./scripts/prod-secrets.sh
+
+prod-config-check: ## Check docker-compose.prod.yml: same image pins as dev, no dev-only settings
+	./scripts/prod-config-check.sh
+
+prod-up: prod-secrets ## Build and start the local production stack (not alongside `make up`: same host ports)
+	@if [ -n "$$($(COMPOSE) ps -q 2>/dev/null)" ]; then \
+		echo "The dev stack is running; stop it first (make down)."; exit 1; fi
+	$(COMPOSE_PROD) up -d --build --wait --wait-timeout 300
+	@$(COMPOSE_PROD) ps --format 'table {{.Service}}\t{{.Status}}'
+
+prod-obs-up: prod-up ## The production stack plus Prometheus and Grafana (admin password in .secrets/prod/)
+	$(COMPOSE_PROD) --profile observability up -d --wait --wait-timeout 300
+
+prod-down: ## Stop the local production stack (keeps its data volumes)
+	$(COMPOSE_PROD) --profile observability --profile demo down
+
+prod-reset: ## Stop the production stack and delete its data volumes (the secrets are kept)
+	$(COMPOSE_PROD) --profile observability --profile demo down --volumes
+	@echo "Volumes deleted. The secrets in .secrets/prod/ are kept; delete that folder yourself for new ones."
+
+backup: ## Back up both dev databases into backups/<timestamp>/ (keeps the newest 7)
+	./scripts/backup-db.sh
+
+prod-backup: ## Back up both production-stack databases
+	COMPOSE="$(COMPOSE_PROD)" ./scripts/backup-db.sh
+
+restore: ## Restore one dump: make restore FILE=backups/<ts>/media.dump TARGET=<scratch db>, or CONFIRM=yes for the live one
+	./scripts/restore-db.sh $(FILE) $(if $(TARGET),--target $(TARGET),$(if $(filter yes,$(CONFIRM)),--yes,))
+
+prod-ps: ## Show the production stack's services
+	$(COMPOSE_PROD) ps --format 'table {{.Service}}\t{{.Status}}'
+
+prod-logs: ## Follow the production stack's logs
+	$(COMPOSE_PROD) logs -f
 
 fmt: ## Auto-format Python code
 	@for s in $(PY_SERVICES); do (cd $$s && .venv/bin/ruff check --fix . && .venv/bin/ruff format .); done
