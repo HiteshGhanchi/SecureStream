@@ -15,7 +15,7 @@ MEDIA_TEST_DB := postgresql://postgres:postgres@localhost:$(MEDIA_DB_PORT)/media
 
 .DEFAULT_GOAL := help
 .PHONY: help setup up down reset logs ps test test-unit test-integration e2e lint fmt hooks obs-up obs-check trace scan test-tenancy \
-	prod-secrets prod-config-check prod-up prod-down prod-reset prod-ps prod-logs prod-obs-up backup prod-backup restore
+	prod-secrets prod-config-check prod-up prod-down prod-reset prod-ps prod-logs prod-obs-up backup prod-backup restore billing-reconcile
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -137,6 +137,9 @@ prod-backup: ## Back up both production-stack databases
 
 restore: ## Restore one dump: make restore FILE=backups/<ts>/media.dump TARGET=<scratch db>, or CONFIRM=yes for the live one
 	./scripts/restore-db.sh $(FILE) $(if $(TARGET),--target $(TARGET),$(if $(filter yes,$(CONFIRM)),--yes,))
+
+billing-reconcile: ## Compare billing with the provider (dry run; APPLY=1 repairs). Needs `make up`
+	$(COMPOSE) exec -T auth python -m app.jobs.reconcile_billing $(if $(APPLY),--apply,)
 
 prod-ps: ## Show the production stack's services
 	$(COMPOSE_PROD) ps --format 'table {{.Service}}\t{{.Status}}'

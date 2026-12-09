@@ -217,6 +217,20 @@ services:
       mailpit:
         condition: service_healthy
 
+  # Compares local billing state with the provider's and repairs it through the webhook path
+  # (ADR 0014): at start, then every 6 hours. One summary line per run in its logs.
+  billing-reconcile:
+    <<: *hardened
+    build:
+      context: ./auth
+      target: runtime
+    command: ["python", "-m", "app.jobs.reconcile_billing", "--apply", "--interval", "21600"]
+    environment: *auth-env
+    secrets: *auth-secrets
+    depends_on:
+      auth:
+        condition: service_healthy
+
   api-gateway:
     <<: *hardened
     build:
