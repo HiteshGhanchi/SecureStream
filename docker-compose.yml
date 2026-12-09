@@ -191,6 +191,8 @@ services:
     <<: *hardened
     build:
       context: ./auth
+      # The dev image: seed, dev signing key and --reload. The default target is production (F13).
+      target: dev
     environment:
       DATABASE_URL: postgresql+asyncpg://${AUTH_DB_USER:-postgres}:${AUTH_DB_PASSWORD:-postgres}@auth-postgres:5432/securestream_auth
       # Dev signing key, generated on first start into the auth_dev_keys volume (the only path auth

@@ -80,13 +80,27 @@ jobs:
       - name: Integration tests
         run: pytest -v -m integration
 
-      - name: Production image builds
-        run: docker build -t auth:ci .
+      - name: Production and dev images build
+        run: |
+          docker build -t auth:ci .
+          docker build --target dev -t auth:ci-dev .
 
-      - name: Production image runs unprivileged without pip
+      - name: Production image runs unprivileged, read-only, without pip, seed or reload
         run: |
           hardened="--rm --read-only --cap-drop ALL --security-opt no-new-privileges"
           test "$(docker run $hardened --entrypoint id auth:ci -u)" = 10001
           if docker run $hardened --entrypoint python auth:ci -m pip --version; then echo "pip is in the image"; exit 1; fi
-          # The signing key directory is the one writable path.
-          docker run $hardened --entrypoint sh auth:ci -c 'touch /keys/probe && ! touch /app/probe 2>/dev/null'
+          # No seed, no dev key generator, no start-up script, nothing writable.
+          docker run $hardened --entrypoint sh auth:ci -c \
+            'test ! -e seed.py && test ! -e generate_signing_key.py && test ! -e entrypoint.sh && test ! -e /keys && ! touch /app/probe 2>/dev/null'
+          docker image inspect -f '{{json .Config.Cmd}}' auth:ci | grep -q limit-concurrency
+          if docker image inspect -f '{{json .Config.Cmd}} {{json .Config.Entrypoint}}' auth:ci | grep -q reload; then echo "reload in the image"; exit 1; fi
+          # Without configuration it refuses to start instead of guessing.
+          if docker run $hardened auth:ci > out.log 2>&1; then echo "auth started without configuration"; cat out.log; exit 1; fi
+          grep -q "ValidationError" out.log
+
+      - name: Dev image keeps the seed and its one writable path
+        run: |
+          hardened="--rm --read-only --cap-drop ALL --security-opt no-new-privileges"
+          test "$(docker run $hardened --entrypoint id auth:ci-dev -u)" = 10001
+          docker run $hardened --entrypoint sh auth:ci-dev -c 'test -f seed.py && touch /keys/probe && ! touch /app/probe 2>/dev/null'
