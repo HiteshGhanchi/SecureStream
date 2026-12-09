@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { useSession } from '../../auth/SessionContext'
 import { Dialog } from '../../components/Dialog'
-import { Loadable, Notice, PageHeader } from '../../components/ui'
+import { Loadable, Notice, PageHeader, PlanIcon } from '../../components/ui'
 import { api } from '../../lib/api'
 import { formatMoney, openFetchedLink, openPaddleCheckout, waitForBilling } from '../../lib/billing'
 import { DEV_TOOLS } from '../../lib/config'
@@ -282,6 +282,7 @@ function PlanDetails({
             const isCurrent = plan.id === (current?.id ?? 'free')
             return (
               <li key={plan.id} className={isCurrent ? 'card plan plan--featured' : 'card plan'} aria-current={isCurrent ? 'true' : undefined}>
+                <PlanIcon name={plan.name} />
                 <h3 className="plan__name">{plan.name}</h3>
                 <p className="plan__price">
                   {plan.list_price_usd_cents ? (

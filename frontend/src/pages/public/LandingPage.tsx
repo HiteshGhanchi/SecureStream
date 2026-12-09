@@ -1,6 +1,7 @@
 import { Link } from 'react-router'
 import { PublicShell } from '../../components/AppShell'
 import { HeroVideo } from '../../components/HeroVideo'
+import { PlanIcon } from '../../components/ui'
 
 const PLANS = [
   {
@@ -124,6 +125,7 @@ export function LandingPage() {
         <ul className="plans">
           {PLANS.map((plan) => (
             <li key={plan.name} className={plan.featured ? 'card plan plan--featured' : 'card plan'}>
+              <PlanIcon name={plan.name} />
               <h3 className="plan__name">{plan.name}</h3>
               <p className="plan__blurb">{plan.blurb}</p>
               <ul className="plan__features" role="list">

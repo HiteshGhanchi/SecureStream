@@ -88,3 +88,32 @@ export function PageHeader({ title, actions, children }: { title: string; action
     </header>
   )
 }
+
+/** Small drawn marks for the plans: one frame, two frames, a grid of frames. Decorative. */
+export function PlanIcon({ name }: { name: string }) {
+  const key = name.toLowerCase()
+  return (
+    <svg className="plan__icon" viewBox="0 0 32 32" aria-hidden="true">
+      {key === 'pro' ? (
+        <>
+          <rect x="4" y="9" width="17" height="17" rx="2.5" />
+          <rect x="11" y="5" width="17" height="17" rx="2.5" />
+          <path d="M17.5 10.5v6l5-3z" className="plan__icon-fill" />
+        </>
+      ) : key === 'business' ? (
+        <>
+          <rect x="4" y="4" width="10" height="10" rx="2" />
+          <rect x="18" y="4" width="10" height="10" rx="2" />
+          <rect x="4" y="18" width="10" height="10" rx="2" />
+          <rect x="18" y="18" width="10" height="10" rx="2" />
+          <circle cx="23" cy="9" r="1.6" className="plan__icon-fill" />
+        </>
+      ) : (
+        <>
+          <rect x="6" y="6" width="20" height="20" rx="3" />
+          <path d="M13.5 11.5v9l7-4.5z" className="plan__icon-fill" />
+        </>
+      )}
+    </svg>
+  )
+}
