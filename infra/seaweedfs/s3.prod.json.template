@@ -1,0 +1,21 @@
+{
+  "identities": [
+    {
+      "name": "media-service",
+      "credentials": [{ "accessKey": "@MEDIA_ACCESS_KEY@", "secretKey": "@MEDIA_SECRET_KEY@" }],
+      "actions": [
+        "Read:securestream-raw",
+        "Write:securestream-raw",
+        "List:securestream-raw",
+        "Read:securestream-media",
+        "Write:securestream-media",
+        "List:securestream-media"
+      ]
+    },
+    {
+      "name": "video-processor",
+      "credentials": [{ "accessKey": "@PROCESSOR_ACCESS_KEY@", "secretKey": "@PROCESSOR_SECRET_KEY@" }],
+      "actions": ["Read:securestream-raw", "Read:securestream-media", "Write:securestream-media", "List:securestream-media"]
+    }
+  ]
+}

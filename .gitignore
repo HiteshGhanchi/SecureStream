@@ -35,3 +35,9 @@ USER_FLOW.md
 
 # video-processor scratch space (downloads and HLS output)
 video-processor/temp/
+
+# Local production stack (F13): generated secrets, database backups, load-test sessions and results
+.secrets/
+backups/
+loadtest/.session.json
+loadtest/results/

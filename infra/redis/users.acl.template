@@ -1,0 +1,4 @@
+# Production stack only (F13). Nobody connects without a password; the gateway's user can run only
+# the commands of its rate-limit script, on its own keys.
+user default off
+user gateway on >@GATEWAY_PASSWORD@ ~gateway:rl:* resetchannels -@all +ping +hello +client|setinfo +evalsha +eval +script|load +script|exists +zremrangebyscore +zcard +zrange +zadd +expire
