@@ -9,12 +9,14 @@ from app.models.db_models import BillingSubscription
 
 
 class BillingProviderError(Exception):
-    """The provider refused or failed. `retryable` when trying again later may work."""
+    """The provider refused or failed. `retryable` when trying again later may work; `status` is the
+    provider's HTTP status when it answered."""
 
-    def __init__(self, code: str, message: str, retryable: bool = False) -> None:
+    def __init__(self, code: str, message: str, retryable: bool = False, status: int | None = None) -> None:
         super().__init__(message)
         self.code = code
         self.retryable = retryable
+        self.status = status
 
 
 @dataclass(frozen=True)

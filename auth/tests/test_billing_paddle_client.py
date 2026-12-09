@@ -148,3 +148,86 @@ async def test_resume_starts_billing_again_now():
     await paddle.resume(subscription())
     assert (sent.requests[0].method, sent.requests[0].url.path) == ("POST", "/subscriptions/sub_123/resume")
     assert sent.body == {"effective_from": "immediately"}
+
+
+# --- Reading, for reconciliation (F13) ---
+
+
+def remote_subscription(sub_id: str) -> dict:
+    return {
+        "id": sub_id,
+        "status": "active",
+        "customer_id": "ctm_1",
+        "currency_code": "USD",
+        "updated_at": "2026-12-01T10:00:00Z",
+        "items": [{"price": {"id": "pri_pro", "product_id": "pro_1"}}],
+    }
+
+
+def paddle_with(handler) -> tuple[PaddleProvider, list[httpx.Request]]:
+    seen: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return handler(request)
+
+    return PaddleProvider("pdl_sdbx_apikey_test", 4.0, transport=httpx.MockTransport(record)), seen
+
+
+async def test_subscriptions_are_listed_by_id_following_the_cursor_on_the_same_host():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "after" not in request.url.params:
+            return httpx.Response(
+                200,
+                json={
+                    "data": [remote_subscription("sub_a")],
+                    # Only the cursor is used: the next request stays on Paddle's sandbox host.
+                    "meta": {
+                        "pagination": {
+                            "has_more": True,
+                            "next": "https://elsewhere.test/subscriptions?after=sub_a",
+                        }
+                    },
+                },
+            )
+        return httpx.Response(
+            200, json={"data": [remote_subscription("sub_b")], "meta": {"pagination": {"has_more": False}}}
+        )
+
+    paddle, seen = paddle_with(handler)
+    found = await paddle.get_subscriptions(["sub_a", "sub_b", "sub_gone"])
+
+    assert sorted(found) == ["sub_a", "sub_b"]
+    assert found["sub_a"].updated_at.isoformat() == "2026-12-01T10:00:00+00:00"
+    assert [r.url.host for r in seen] == ["sandbox-api.paddle.com", "sandbox-api.paddle.com"]
+    assert seen[0].url.params["id"] == "sub_a,sub_b,sub_gone"
+    assert seen[0].url.params["per_page"] == "200"
+    assert seen[1].url.params["after"] == "sub_a"
+
+
+async def test_more_than_one_page_of_ids_is_asked_in_chunks():
+    paddle, seen = paddle_with(lambda _: httpx.Response(200, json={"data": [], "meta": {"pagination": {}}}))
+    await paddle.get_subscriptions([f"sub_{i}" for i in range(450)])
+    assert [len(r.url.params["id"].split(",")) for r in seen] == [200, 200, 50]
+
+
+async def test_an_unknown_transaction_is_none_and_outages_stay_errors():
+    paddle, _ = paddle_with(lambda _: httpx.Response(404, json={"error": {"code": "entity_not_found"}}))
+    assert await paddle.get_transaction("txn_x") is None
+
+    paddle, _ = paddle_with(lambda _: httpx.Response(503))
+    with pytest.raises(BillingProviderError) as info:
+        await paddle.get_transaction("txn_x")
+    assert info.value.retryable and info.value.status == 503
+
+
+async def test_a_transaction_is_read():
+    paddle, seen = paddle_with(
+        lambda _: httpx.Response(
+            200, json={"data": {"id": "txn_1", "status": "completed", "subscription_id": "sub_1"}}
+        )
+    )
+    transaction = await paddle.get_transaction("txn_1")
+    assert transaction is not None
+    assert (transaction.status, transaction.subscription_id) == ("completed", "sub_1")
+    assert seen[0].url.path == "/transactions/txn_1"

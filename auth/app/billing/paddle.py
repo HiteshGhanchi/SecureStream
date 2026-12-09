@@ -8,14 +8,18 @@ needs a handful of endpoints, so they are called directly (ADR 0010). Sources:
 - Cancel a subscription: https://developer.paddle.com/api-reference/subscriptions/cancel-subscription
 - Invoice PDF: https://developer.paddle.com/api-reference/transactions/get-transaction-invoice
 - Customer portal sessions: https://developer.paddle.com/api-reference/customer-portals/create-customer-portal-session
+- List subscriptions (reconciliation): https://developer.paddle.com/api-reference/subscriptions/list-subscriptions
+- Get a transaction (reconciliation): https://developer.paddle.com/api-reference/transactions/get-transaction
 """
 
 from datetime import datetime
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
 from app.billing.provider import BillingProviderError, ChangePreview, CheckoutSession, PortalLinks
+from app.billing.reconcile import RemoteSubscription, RemoteTransaction
 from app.models.db_models import BillingSubscription
 
 SANDBOX_BASE_URL = "https://sandbox-api.paddle.com"
@@ -49,7 +53,10 @@ class PaddleProvider:
             ) from e
         if response.status_code >= 500:
             raise BillingProviderError(
-                "provider_unavailable", f"Paddle error {response.status_code}", retryable=True
+                "provider_unavailable",
+                f"Paddle error {response.status_code}",
+                retryable=True,
+                status=response.status_code,
             )
         body: dict[str, Any] = response.json() if response.content else {}
         if response.status_code >= 400:
@@ -57,6 +64,7 @@ class PaddleProvider:
             raise BillingProviderError(
                 str(error.get("code") or "provider_rejected"),
                 str(error.get("detail") or f"Paddle refused the request ({response.status_code})"),
+                status=response.status_code,
             )
         return body
 
@@ -142,3 +150,43 @@ class PaddleProvider:
             if subscriptions
             else None,
         )
+
+    # --- Reading, for reconciliation (ADR 0014) ---
+
+    LIST_PAGE_SIZE = 200  # Paddle's maximum for list endpoints
+
+    async def get_subscriptions(self, ids: list[str]) -> dict[str, RemoteSubscription]:
+        """The current state of these subscriptions; ids Paddle does not know are left out."""
+        found: dict[str, RemoteSubscription] = {}
+        for start in range(0, len(ids), self.LIST_PAGE_SIZE):
+            chunk = ids[start : start + self.LIST_PAGE_SIZE]
+            params: dict[str, str] = {"id": ",".join(chunk), "per_page": str(self.LIST_PAGE_SIZE)}
+            while True:
+                body = await self._call("GET", "/subscriptions", params=params)
+                for raw in body.get("data") or []:
+                    remote = RemoteSubscription.from_raw(raw)
+                    found[remote.id] = remote
+                after = _next_cursor(body)
+                if after is None:
+                    break
+                params = {**params, "after": after}
+        return found
+
+    async def get_transaction(self, transaction_id: str) -> RemoteTransaction | None:
+        try:
+            body = await self._call("GET", f"/transactions/{transaction_id}")
+        except BillingProviderError as e:
+            if e.status == 404:
+                return None
+            raise
+        return RemoteTransaction.from_raw(body["data"])
+
+
+def _next_cursor(body: dict[str, Any]) -> str | None:
+    """The `after` cursor of the next page. Only the cursor is taken from Paddle's `next` link, so
+    requests always go to the configured base URL."""
+    pagination = (body.get("meta") or {}).get("pagination") or {}
+    if not pagination.get("has_more"):
+        return None
+    after = parse_qs(urlsplit(str(pagination.get("next") or "")).query).get("after")
+    return after[0] if after else None
