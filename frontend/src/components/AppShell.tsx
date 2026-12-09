@@ -6,7 +6,9 @@ export function Brand() {
   return (
     <span className="brand">
       <span className="brand__mark" aria-hidden="true">
-        ▶
+        <svg viewBox="0 0 10 10">
+          <path d="M2 0.8 9 5 2 9.2z" />
+        </svg>
       </span>
       SecureStream
     </span>
@@ -88,7 +90,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
           <Brand />
         </NavLink>
         <nav className="nav" aria-label="Main">
-          <NavLink to="/#pricing" className="nav__link">
+          <NavLink to="/#pricing" className="nav__link nav__link--optional">
             Pricing
           </NavLink>
           <NavLink to="/login" className={navClass}>
@@ -103,7 +105,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
         {children}
       </main>
       <footer className="footer">
-        <p>SecureStream · Confidential video, delivered with accountability.</p>
+        <p>SecureStream. Confidential video, delivered with accountability.</p>
       </footer>
     </div>
   )

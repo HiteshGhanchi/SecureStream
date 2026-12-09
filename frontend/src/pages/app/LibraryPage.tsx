@@ -188,7 +188,9 @@ function VideoCard({ video }: { video: Video }) {
             <img src={video.thumbnail_url} alt="" loading="lazy" decoding="async" />
           ) : (
             <span className="video-card__placeholder" aria-hidden="true">
-              ▶
+              <svg viewBox="0 0 10 10" width="22" height="22" fill="currentColor">
+                <path d="M2 0.8 9 5 2 9.2z" />
+              </svg>
             </span>
           )}
           {video.duration_seconds ? <span className="video-card__duration">{formatDuration(video.duration_seconds)}</span> : null}

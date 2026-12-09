@@ -19,6 +19,13 @@ server {
         try_files $uri =404;
     }
 
+    # Fonts, demo video and poster from public/ keep their names between builds: revalidate daily.
+    location ~* ^/[^/]+\.(woff2|mp4|webm|jpg)$ {
+        include /etc/nginx/conf.d/security-headers.inc;
+        add_header Cache-Control "public, max-age=86400" always;
+        try_files $uri =404;
+    }
+
     # Every other path is an app route: serve index.html, never cached.
     location / {
         include /etc/nginx/conf.d/security-headers.inc;

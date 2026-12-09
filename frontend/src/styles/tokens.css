@@ -5,30 +5,32 @@
 :root {
   color-scheme: light dark;
 
-  --bg-light: oklch(98.5% 0.004 260);
-  --bg-dark: oklch(17% 0.012 260);
-  --surface-light: #ffffff;
-  --surface-dark: oklch(22% 0.014 260);
-  --surface-2-light: oklch(96% 0.006 260);
-  --surface-2-dark: oklch(26% 0.016 260);
-  --text-light: oklch(22% 0.02 260);
-  --text-dark: oklch(94% 0.01 260);
-  --muted-light: oklch(46% 0.02 260);
-  --muted-dark: oklch(74% 0.02 260);
-  --border-light: oklch(88% 0.01 260);
-  --border-dark: oklch(36% 0.02 260);
-  --brand-light: oklch(48% 0.2 268);
-  --brand-dark: oklch(74% 0.14 268);
-  --brand-text-light: #ffffff;
-  --brand-text-dark: oklch(18% 0.04 268);
-  --danger-light: oklch(50% 0.19 25);
-  --danger-dark: oklch(72% 0.16 25);
-  --success-light: oklch(46% 0.13 150);
-  --success-dark: oklch(76% 0.14 150);
-  --warning-light: oklch(52% 0.12 75);
-  --warning-dark: oklch(82% 0.13 80);
-  --info-light: oklch(48% 0.13 245);
-  --info-dark: oklch(76% 0.11 245);
+  --bg-light: oklch(97.5% 0.008 85);
+  --bg-dark: oklch(16% 0.006 70);
+  --surface-light: oklch(99% 0.004 85);
+  --surface-dark: oklch(20% 0.007 70);
+  --surface-2-light: oklch(95% 0.009 85);
+  --surface-2-dark: oklch(24% 0.008 70);
+  --text-light: oklch(21% 0.012 70);
+  --text-dark: oklch(94% 0.012 85);
+  --muted-light: oklch(46% 0.012 70);
+  --muted-dark: oklch(72% 0.012 80);
+  --border-light: oklch(88% 0.01 80);
+  --border-dark: oklch(31% 0.008 70);
+  --border-strong-light: oklch(60% 0.012 75);
+  --border-strong-dark: oklch(52% 0.01 75);
+  --brand-light: oklch(48% 0.12 65);
+  --brand-dark: oklch(80% 0.135 78);
+  --brand-text-light: oklch(98% 0.005 85);
+  --brand-text-dark: oklch(20% 0.03 70);
+  --danger-light: oklch(50% 0.17 28);
+  --danger-dark: oklch(72% 0.14 28);
+  --success-light: oklch(45% 0.1 150);
+  --success-dark: oklch(76% 0.11 150);
+  --warning-light: oklch(50% 0.11 75);
+  --warning-dark: oklch(82% 0.12 85);
+  --info-light: oklch(46% 0.08 235);
+  --info-dark: oklch(76% 0.08 235);
 
   --bg: var(--bg-light);
   --surface: var(--surface-light);
@@ -36,6 +38,7 @@
   --text: var(--text-light);
   --muted: var(--muted-light);
   --border: var(--border-light);
+  --border-strong: var(--border-strong-light);
   --brand: var(--brand-light);
   --brand-text: var(--brand-text-light);
   --danger: var(--danger-light);
@@ -50,6 +53,7 @@
     --text: var(--text-dark);
     --muted: var(--muted-dark);
     --border: var(--border-dark);
+    --border-strong: var(--border-strong-dark);
     --brand: var(--brand-dark);
     --brand-text: var(--brand-text-dark);
     --danger: var(--danger-dark);
@@ -65,6 +69,7 @@
     --text: light-dark(var(--text-light), var(--text-dark));
     --muted: light-dark(var(--muted-light), var(--muted-dark));
     --border: light-dark(var(--border-light), var(--border-dark));
+    --border-strong: light-dark(var(--border-strong-light), var(--border-strong-dark));
     --brand: light-dark(var(--brand-light), var(--brand-dark));
     --brand-text: light-dark(var(--brand-text-light), var(--brand-text-dark));
     --danger: light-dark(var(--danger-light), var(--danger-dark));
@@ -73,9 +78,9 @@
     --info: light-dark(var(--info-light), var(--info-dark));
   }
 
-  --radius: 10px;
-  --radius-small: 6px;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 16px rgb(0 0 0 / 0.06);
+  --radius: 8px;
+  --radius-small: 4px;
+  --shadow: 0 2px 6px rgb(0 0 0 / 0.12), 0 12px 32px rgb(0 0 0 / 0.18);
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -83,9 +88,14 @@
   --space-5: 1.5rem;
   --space-6: 2rem;
   --space-7: 3rem;
-  --font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --space-8: 5rem;
+  --space-9: 8rem;
+  --font: 'Hanken Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Instrument Serif', 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
   --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
   --content-width: 72rem;
+  --measure: 62ch;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
 
   accent-color: var(--brand);
 }

@@ -11,6 +11,9 @@ html {
 
 body {
   margin: 0;
+  -webkit-font-smoothing: antialiased;
+  font-optical-sizing: auto;
+  caret-color: var(--brand);
   font-family: var(--font);
   font-size: 1rem;
   line-height: 1.5;
@@ -21,9 +24,28 @@ body {
 h1,
 h2,
 h3 {
-  line-height: 1.2;
+  font-family: var(--font-display);
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
   text-wrap: balance;
   margin: 0 0 var(--space-3);
+}
+
+h3 {
+  line-height: 1.2;
+}
+
+h1 {
+  font-size: clamp(1.9rem, 1.5rem + 1.6vw, 2.6rem);
+}
+
+h2 {
+  font-size: clamp(1.5rem, 1.3rem + 0.8vw, 2rem);
+}
+
+h3 {
+  font-size: 1.35rem;
 }
 
 p {
@@ -37,7 +59,23 @@ p:last-child {
 
 a {
   color: var(--brand);
-  text-underline-offset: 0.15em;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+}
+
+::selection {
+  background: color-mix(in oklch, var(--brand) 35%, transparent);
+  color: var(--text);
+}
+
+html {
+  scrollbar-color: var(--border) transparent;
+  scroll-behavior: auto;
+}
+
+table,
+.tabular {
+  font-variant-numeric: tabular-nums;
 }
 
 img,
@@ -55,8 +93,8 @@ code {
 }
 
 :focus-visible {
-  outline: 3px solid var(--brand);
-  outline-offset: 2px;
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
 }
 
 [tabindex='-1']:focus {

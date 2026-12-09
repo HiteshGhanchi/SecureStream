@@ -39,7 +39,9 @@ export function Dialog({ open, title, onClose, children, lightDismiss = false, w
           {title}
         </h1>
         <button type="button" className="icon-button" aria-label="Close" onClick={() => ref.current?.close()}>
-          <span aria-hidden="true">×</span>
+          <svg aria-hidden="true" viewBox="0 0 16 16">
+            <path d="M3 3l10 10M13 3L3 13" />
+          </svg>
         </button>
       </header>
       <div className="dialog__body">{open ? children : null}</div>
