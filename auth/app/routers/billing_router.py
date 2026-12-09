@@ -258,7 +258,7 @@ def _fake() -> FakeProvider:
     return provider
 
 
-@router.post("/dev/checkouts/{transaction_id}/complete", status_code=202)
+@router.post("/dev/checkouts/{transaction_id}/complete", status_code=202, tags=["dev-only"])
 async def dev_complete_checkout(
     transaction_id: TransactionId,
     current: CurrentUser = Depends(require_admin),
@@ -289,7 +289,7 @@ async def dev_complete_checkout(
     return {"status": "pending"}
 
 
-@router.post("/dev/simulate", status_code=202)
+@router.post("/dev/simulate", status_code=202, tags=["dev-only"])
 async def dev_simulate(
     body: Scenario, current: CurrentUser = Depends(require_admin), db: AsyncSession = Depends(get_db)
 ) -> dict:

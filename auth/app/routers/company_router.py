@@ -67,7 +67,7 @@ async def verify_domain(
     return company_view(current.company, current.user.role)
 
 
-@router.put("/company/domain/simulated-txt", status_code=204)
+@router.put("/company/domain/simulated-txt", status_code=204, tags=["dev-only"])
 async def simulated_txt(body: SimulatedTxtRequest, current: CurrentUser = Depends(require_owner)) -> None:
     """Dev only (DNS_VERIFICATION_MODE=simulated): publish a TXT record for your own domain."""
     if settings.dns_verification_mode != "simulated":

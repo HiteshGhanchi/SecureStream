@@ -39,7 +39,16 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 configure_logging(settings.log_level)
 
-app = FastAPI(title="SecureStream Auth Service", lifespan=lifespan)
+# No API docs routes at runtime: the spec is generated at build time into openapi.json
+# (`python -m app.openapi_export`), and a test keeps it in step with the code (F13).
+app = FastAPI(
+    title="SecureStream Auth Service",
+    version="1.0.0",
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 # Inside the request context, so a 413 carries the request id and is logged.
 app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(RequestContextMiddleware)
