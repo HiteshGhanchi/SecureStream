@@ -1,0 +1,139 @@
+name: prod-smoke
+
+# The local production stack (docker-compose.prod.yml, F13): generated secrets, production images,
+# no seed in auth, Redis behind a password, Grafana without anonymous access. Runs the browser
+# journey against it, then a backup and a restore drill. Not on every push: only when what it checks
+# changes, weekly, and by hand.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docker-compose.prod.yml"
+      - "docker-compose.yml"
+      - "**/Dockerfile"
+      - "**/Dockerfile.prod"
+      - "scripts/prod-*"
+      - "scripts/backup-db.sh"
+      - "scripts/restore-db.sh"
+      - "scripts/loadtest.sh"
+      - "loadtest/**"
+      - "infra/**"
+      - "auth/**"
+      - "api-gateway/**"
+      - "Makefile"
+      - ".github/workflows/prod-smoke.yml"
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Every request in CI comes from one address; raise the per-IP and per-user limits like dev does.
+  RATE_LIMIT_ANONYMOUS: "300"
+  RATE_LIMIT_PLANS: '{"free":{"user":600,"company":3000},"pro":{"user":1200,"company":6000},"business":{"user":2400,"company":12000}}'
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configuration check
+        run: scripts/prod-config-check.sh
+
+      - name: Generate secrets and start the production stack
+        run: |
+          scripts/prod-secrets.sh
+          # SeaweedFS can answer "not current leader" right after its first start; one retry.
+          make prod-obs-up || make prod-obs-up
+
+      - name: Demo companies
+        run: docker compose -f docker-compose.prod.yml --profile demo run --rm auth-demo-bootstrap
+
+      - name: Probe the production settings
+        run: |
+          P="docker compose -f docker-compose.prod.yml"
+          curl -fsS http://localhost:8001/ready | grep -q '"redis":"up"'
+          curl -fsS http://localhost:8001/auth/.well-known/jwks.json | grep -q '"alg":"RS256"'
+          curl -fsS http://localhost:5173/healthz
+          # No seed and no reload in auth; no API docs routes.
+          if $P logs --no-color auth auth-migrate | grep -q Seeding; then echo "auth seeded"; exit 1; fi
+          if docker inspect -f '{{json .Config.Cmd}}' "$($P ps -q auth)" | grep -q reload; then echo "reload"; exit 1; fi
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8001/auth/billing/plans)" = "200"
+          # Databases, Redis and Kafka are not on the host.
+          for service in auth-postgres media-postgres redis kafka; do
+            ports="$(docker inspect -f '{{json .NetworkSettings.Ports}}' "$($P ps -q "$service")")"
+            if grep -q HostPort <<< "$ports"; then echo "$service publishes $ports"; exit 1; fi
+          done
+          # Redis refuses clients without the gateway's password.
+          $P exec -T redis redis-cli ping | grep -q NOAUTH
+          # No secret value in any app container's environment, only *_FILE paths.
+          for service in auth api-gateway media-service media-worker video-processor; do
+            env="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$($P ps -q "$service")")"
+            if grep -E '^[A-Z_]*(PASSWORD|SECRET|KEKS|DATABASE_URL|REDIS_URL|ACCESS_KEY_ID|SECRET_ACCESS_KEY)=' <<< "$env"; then
+              echo "$service has a secret in its environment"; exit 1
+            fi
+          done
+          # Every app container runs as non-root on a read-only filesystem.
+          for service in auth api-gateway media-service media-worker video-processor frontend; do
+            uid="$($P exec -T "$service" id -u)"
+            test -n "$uid" && test "$uid" != 0
+            test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$($P ps -q "$service")")" = true
+          done
+          # Grafana: no anonymous access.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/dashboards/home)" = "401"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # The journey only: the billing spec drives the billing simulator panel, which production
+      # builds leave out (VITE_DEV_TOOLS=false).
+      - name: End-to-end journey (Playwright)
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+          npx playwright test e2e/journey.spec.ts
+
+      - name: Backup and restore drill
+        run: |
+          export COMPOSE="docker compose -f docker-compose.prod.yml"
+          scripts/backup-db.sh
+          backup="$(ls -d backups/20* | tail -n 1)"
+          scripts/restore-db.sh "$backup/auth.dump" --target auth_restore_check
+          scripts/restore-db.sh "$backup/media.dump" --target media_restore_check
+          count() { $COMPOSE exec -T "$1" sh -c "psql -U \"\$POSTGRES_USER\" -d $2 -Atc 'select count(*) from $3'"; }
+          for table in companies users billing_subscriptions; do
+            test "$(count auth-postgres securestream_auth $table)" = "$(count auth-postgres auth_restore_check $table)"
+          done
+          for table in videos share_links; do
+            test "$(count media-postgres mediastream_db $table)" = "$(count media-postgres media_restore_check $table)"
+          done
+          # In place: stops the writers, restores, starts them again.
+          scripts/restore-db.sh "$backup/auth.dump" --yes
+          $COMPOSE up -d --wait --wait-timeout 120
+          curl -fsS http://localhost:8001/auth/billing/plans > /dev/null
+
+      - name: Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prod-playwright-report
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          retention-days: 7
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.prod.yml --profile observability logs --no-color
+
+      - name: Tear down
+        if: always()
+        run: docker compose -f docker-compose.prod.yml --profile observability --profile demo down -v
