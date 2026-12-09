@@ -4,6 +4,7 @@
 import os from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
+import { applyFileEnv } from './file-env'
 
 const positiveInt = z.coerce.number().int().positive()
 
@@ -43,7 +44,7 @@ export class ConfigError extends Error {}
 type Env = Record<string, string | undefined>
 
 export function loadConfig(env: Env = process.env): Config {
-  const cleaned = Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined && v.trim() !== ''))
+  const cleaned = Object.fromEntries(Object.entries(applyFileEnv(env)).filter(([, v]) => v !== undefined && v.trim() !== ''))
   const result = schema.safeParse(cleaned)
   if (!result.success) {
     const names = [...new Set(result.error.issues.map((issue) => String(issue.path[0])))]
