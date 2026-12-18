@@ -33,8 +33,8 @@ check_absent 'VITE_DEV_TOOLS: "true"' "the frontend dev tools"
 check_absent 'GENERATE_DEV_SIGNING_KEY' "the dev signing key generator"
 check_absent 'COOKIE_SECURE: "false"' "insecure cookies"
 check_absent 'source: \./(auth|api-gateway)$' "a source mount"
-# Keycloak (KC_*) is the stand-in tenant IdP and keeps its dev admin login; it is not deployed.
-if grep -vE '^ +KC_' <<< "$prod_config" | grep -qE '(PASSWORD|SECRET|SECRET_KEY|KEKS|DATABASE_URL|REDIS_URL): [^/]'; then
+# SECRETS_ACTIVE_KEK only names a key. Keycloak (KC_*) is the stand-in tenant IdP and keeps its dev admin login; it is not deployed.
+if grep -vE '^ +(KC_|SECRETS_ACTIVE_KEK:)' <<< "$prod_config" | grep -qE '[A-Z_]*(PASSWORD|SECRET|KEY|KEKS|TOKEN|DATABASE_URL|REDIS_URL)[A-Z_]*: [^/ ]'; then
   echo "docker-compose.prod.yml contains an inline secret"
   fail=1
 fi
