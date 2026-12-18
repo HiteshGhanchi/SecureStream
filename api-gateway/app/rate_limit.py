@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 
 from redis.asyncio import Redis
-from redis.exceptions import RedisError
+from redis.exceptions import RedisError, ResponseError
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +79,10 @@ class RateLimiter:
             )
         except (RedisError, OSError, TimeoutError) as e:
             self._skip_until = time.monotonic() + self.redis_retry_seconds
+            if isinstance(e, ResponseError):
+                # Redis answered but refused the script (for example a missing ACL permission): rate
+                # limiting is off until this is fixed, which is not an outage that heals itself.
+                logger.error("Rate limiting disabled: Redis refused the rate-limit script (%s)", e)
             logger.warning(
                 "Rate limiting disabled for %ss: Redis unavailable (%s)",
                 self.redis_retry_seconds,

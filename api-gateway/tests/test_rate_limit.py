@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from redis.asyncio import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import ResponseError
 
 from app.core.config import settings
 from app.rate_limit import Limit, RateLimiter, anonymous_limits, identity_limits
@@ -120,3 +121,12 @@ async def test_real_redis_window_slides(real_redis) -> None:
 def test_default_plan_must_have_limits() -> None:
     with pytest.raises(ValueError, match="RATE_LIMIT_DEFAULT_PLAN"):
         settings.__class__(rate_limit_plans={"pro": {"user": 1, "company": 1}})
+
+
+async def test_a_script_refused_by_redis_is_logged_as_an_error(caplog: pytest.LogCaptureFixture) -> None:
+    limiter = mocked_limiter(AsyncMock(side_effect=ResponseError("NOPERM no permissions to run evalsha")))
+    decision = await limiter.check([Limit("ip", "k", 1)], "r1")
+    assert decision.allowed is True and decision.degraded is True
+    assert any(
+        r.levelname == "ERROR" and "refused the rate-limit script" in r.message for r in caplog.records
+    )
