@@ -275,3 +275,27 @@ async def test_a_company_with_two_live_subscriptions_is_reported(db):
     assert report.applied == []
     assert report.multiple_live == [company.id]
     assert report.needs_attention
+
+
+async def test_a_repair_that_did_not_apply_is_reported_and_tried_again_on_the_next_run(db):
+    sub_id = "sub_reconcile0000000000000009"
+    company, checkout = await subscribed(db, "retry-repair.com", sub_id, T0)
+    data = snapshot(company, checkout, sub_id, status="active")
+    data["items"][0]["price"]["id"] = "pri_not_configured_yet"  # a price this deployment does not know
+    reader = DictReader()
+    reader.put(data, T0 + timedelta(hours=1))
+
+    first = await reconcile(db, reader, apply=True)
+    second = await reconcile(db, reader, apply=True)
+
+    assert [a["outcome"] for a in first.failed] == ["unmatched"]
+    assert first.applied == []
+    assert first.needs_attention
+    # Not "duplicate": the same snapshot is tried again under a new attempt id.
+    assert [a["outcome"] for a in second.failed] == ["unmatched"]
+    ids = (
+        await db.scalars(
+            select(BillingWebhookEvent.event_id).where(BillingWebhookEvent.event_id.like("rcn_%"))
+        )
+    ).all()
+    assert len(ids) == 2 and any(i.endswith("_r1") for i in ids)

@@ -2,7 +2,8 @@
 what a lost or failed webhook left wrong.
 
 Repairs go through the webhook path itself: the provider's current snapshot is applied as a
-synthetic `subscription.updated` event with a deterministic id (`rcn_<subscription>_<updated_at>`).
+synthetic `subscription.updated` event with a deterministic id (`rcn_<subscription>_<updated_at>`;
+`_r<n>` is added when an earlier attempt for the same snapshot did not apply, so it is tried again).
 So the staleness check, the company match, the audit row and idempotency are the same as for real
 webhooks, and `companies.plan` keeps a single writer (`recompute_company_plan`).
 
@@ -32,6 +33,8 @@ CANCELED_LOOKBACK = timedelta(days=35)
 CHECKOUT_MIN_AGE = timedelta(minutes=10)
 CHECKOUT_MAX_AGE = timedelta(days=7)
 UNMATCHED_LOOKBACK = timedelta(days=7)
+# Outcomes of an earlier repair attempt that justify trying the same snapshot again.
+RETRYABLE_OUTCOMES = ("unmatched", "ignored")
 PAID_TRANSACTION_STATUSES = ("completed", "paid")
 # Statuses that keep a paid plan (billing_service.ENTITLED_STATUSES).
 LIVE_STATUSES = ("trialing", "active", "past_due")
@@ -122,6 +125,10 @@ class FakeReader:
 @dataclass
 class ReconcileReport:
     applied: list[dict[str, Any]] = field(default_factory=list)
+    # Repairs that did not take effect (unmatched, ignored or already recorded): a person looks at them.
+    failed: list[dict[str, Any]] = field(default_factory=list)
+    # Repairs the webhook path judged stale: our row is already newer than the snapshot.
+    skipped: list[dict[str, Any]] = field(default_factory=list)
     remote_missing: list[str] = field(default_factory=list)
     remote_older: list[str] = field(default_factory=list)
     multiple_live: list[int] = field(default_factory=list)
@@ -133,13 +140,21 @@ class ReconcileReport:
     @property
     def needs_attention(self) -> bool:
         """Findings a person should look at (repairs are not findings)."""
-        return bool(self.remote_missing or self.remote_older or self.multiple_live or self.unmatched_webhooks)
+        return bool(
+            self.failed
+            or self.remote_missing
+            or self.remote_older
+            or self.multiple_live
+            or self.unmatched_webhooks
+        )
 
     def summary(self) -> dict[str, Any]:
         return {
             "checked_subscriptions": self.checked_subscriptions,
             "checked_checkouts": self.checked_checkouts,
             "applied": self.applied,
+            "failed": self.failed,
+            "skipped": self.skipped,
             "plans_changed": self.plans_changed,
             "remote_missing": self.remote_missing,
             "remote_older": self.remote_older,
@@ -165,16 +180,37 @@ def _differs(local: BillingSubscription, remote: SubscriptionSnapshot, plan: str
     return sorted(name for name, (ours, theirs) in pairs.items() if ours != theirs)
 
 
-def synthetic_envelope(remote: RemoteSubscription) -> WebhookEnvelope:
+def synthetic_envelope(remote: RemoteSubscription, attempt: int = 0) -> WebhookEnvelope:
     """The provider's snapshot as a webhook event. The id is deterministic, so applying the same
-    snapshot twice is a duplicate, never a second change."""
-    stamp = int(remote.updated_at.timestamp())
+    snapshot twice is a duplicate, never a second change. `attempt` is only above 0 when an earlier
+    attempt did not apply (see `_envelope_for`)."""
+    stamp = int(remote.updated_at.timestamp() * 1_000_000)
+    event_id = f"rcn_{remote.id}_{stamp}"[:56]
+    if attempt:
+        event_id = f"{event_id}_r{attempt}"
     return WebhookEnvelope(
-        event_id=f"rcn_{remote.id}_{stamp}"[:64],
+        event_id=event_id,
         event_type="subscription.updated",
         occurred_at=remote.updated_at,
         data=remote.raw,
     )
+
+
+async def _envelope_for(db: AsyncSession, remote: RemoteSubscription) -> WebhookEnvelope:
+    """The snapshot's event, with a new attempt number when every earlier try for it was recorded
+    but did not apply (for example unmatched because a price was not configured yet). Without this,
+    such a repair would be a "duplicate" for ever."""
+    base = synthetic_envelope(remote)
+    outcomes = (
+        await db.scalars(
+            select(BillingWebhookEvent.outcome).where(
+                BillingWebhookEvent.event_id.like(f"{base.event_id}%"),
+            )
+        )
+    ).all()
+    if outcomes and all(outcome in RETRYABLE_OUTCOMES for outcome in outcomes):
+        return synthetic_envelope(remote, attempt=len(outcomes))
+    return base
 
 
 async def reconcile(
@@ -252,12 +288,16 @@ async def reconcile(
         to_apply.append((remote, "missed_created", ["subscription"]))
 
     for remote, reason, fields in to_apply:
-        envelope = synthetic_envelope(remote)
+        envelope = await _envelope_for(db, remote)
         payload = {**envelope.model_dump(mode="json"), "source": "reconcile"}
         outcome = await billing_service.apply_webhook(db, envelope, payload)
-        report.applied.append(
-            {"subscription": remote.id, "reason": reason, "fields": fields, "outcome": outcome}
-        )
+        entry = {"subscription": remote.id, "reason": reason, "fields": fields, "outcome": outcome}
+        if outcome == "applied":
+            report.applied.append(entry)
+        elif outcome == "stale":
+            report.skipped.append(entry)
+        else:
+            report.failed.append(entry)
         if apply:
             await db.commit()
 
