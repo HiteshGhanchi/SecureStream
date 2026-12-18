@@ -15,7 +15,7 @@ MEDIA_TEST_DB := postgresql://postgres:postgres@localhost:$(MEDIA_DB_PORT)/media
 
 .DEFAULT_GOAL := help
 .PHONY: help setup up down reset logs ps test test-unit test-integration e2e lint fmt hooks obs-up obs-check trace scan test-tenancy \
-	prod-secrets prod-config-check prod-up prod-down prod-reset prod-ps prod-logs prod-obs-up backup prod-backup restore prod-restore billing-reconcile prod-edge-up
+	prod-secrets prod-config-check prod-up prod-down prod-reset prod-ps prod-logs prod-obs-up backup prod-backup restore prod-restore billing-reconcile prod-edge-up openapi
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -143,6 +143,16 @@ prod-backup: ## Back up both production-stack databases
 
 restore: ## Restore one dump: make restore FILE=backups/<ts>/media.dump TARGET=<scratch db>, or CONFIRM=yes for the live one
 	./scripts/restore-db.sh $(FILE) $(if $(TARGET),--target $(TARGET),$(if $(filter yes,$(CONFIRM)),--yes,))
+
+openapi: ## Regenerate the three OpenAPI documents (a test in each service fails when one is stale)
+	# Placeholder settings so the app can be imported; nothing of them reaches the document.
+	cd auth && DATABASE_URL=postgresql+asyncpg://u:p@localhost/x JWT_PRIVATE_KEY_PATH=/nonexistent \
+		OIDC_REDIRECT_BASE_URL=http://localhost:8000 SECRETS_ACTIVE_KEK=k BILLING_PROVIDER=fake \
+		SECRETS_KEKS='{"k":"0123456789abcdef0123456789abcdef"}' \
+		PADDLE_WEBHOOK_SECRET=0123456789abcdef0123456789abcdef0123 \
+		.venv/bin/python -m app.openapi_export openapi.json
+	cd api-gateway && .venv/bin/python -m app.openapi_export openapi.json
+	cd media-service && npm run openapi
 
 prod-restore: ## Like restore, for the production stack: make prod-restore FILE=backups/<ts>/auth.dump TARGET=<scratch db> (or CONFIRM=yes)
 	COMPOSE="$(COMPOSE_PROD)" ./scripts/restore-db.sh $(FILE) $(if $(TARGET),--target $(TARGET),$(if $(filter yes,$(CONFIRM)),--yes,))
