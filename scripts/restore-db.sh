@@ -5,7 +5,8 @@
 #       restores into a scratch database (created or replaced) and leaves the live one alone;
 #   scripts/restore-db.sh backups/<ts>/auth.dump --yes
 #       restores over the live database: stops the services that write to it, restores in one
-#       transaction, then starts them again.
+#       transaction into a freshly created database (checked first in a scratch one), then starts
+#       them again.
 #
 # COMPOSE selects the stack, as for backup-db.sh.
 set -euo pipefail
@@ -64,5 +65,18 @@ if [[ ${#running[@]} -gt 0 ]]; then
   $COMPOSE stop "${running[@]}"
 fi
 live=$($COMPOSE exec -T "$svc" sh -c 'echo "$POSTGRES_DB"')
+# Recreate the database instead of cleaning it: tables from migrations newer than the dump would
+# survive a --clean restore and make the next migration fail with "already exists". The restore
+# runs into a scratch database first, so a bad dump never costs the live data.
+scratch="restore_tmp_$$"
+psql_admin "drop database if exists $scratch with (force)" > /dev/null
+psql_admin "create database $scratch" > /dev/null
+if ! restore_into "$scratch"; then
+  psql_admin "drop database if exists $scratch with (force)" > /dev/null
+  echo "restore failed; the live database was not touched"; exit 1
+fi
+psql_admin "drop database $scratch with (force)" > /dev/null
+psql_admin "drop database \"$live\" with (force)" > /dev/null
+psql_admin "create database \"$live\"" > /dev/null
 restore_into "$live"
 echo "restored $file over $live"
