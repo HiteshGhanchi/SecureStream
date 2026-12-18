@@ -277,17 +277,3 @@ vulnerabilities:
       input. kafka-javascript pins tar ^7.5.16, which blocks every fix (8.0.0+). Drop this entry when
       kafka-javascript allows tar 8.
     expired_at: 2027-03-01
-  - id: CVE-2026-107494
-    statement: >-
-      Debian openssl in the python:3.12 base image (auth and api-gateway). The flaw is in OpenSSL's
-      QUIC stack; neither service speaks QUIC (Python's ssl module does not expose it, and both serve
-      plain HTTP behind the gateway). Fixed in 3.5.10-1~deb13u1: drop this entry when the base image
-      digest is moved to a build that carries it.
-    expired_at: 2026-12-22
-  - id: CVE-2026-124709
-    statement: >-
-      Debian openssl in the python:3.12 base image (auth and api-gateway). The flaw is in OpenSSL's
-      QUIC stack; neither service speaks QUIC (Python's ssl module does not expose it, and both serve
-      plain HTTP behind the gateway). Fixed in 3.5.10-1~deb13u1: drop this entry when the base image
-      digest is moved to a build that carries it.
-    expired_at: 2026-12-22
