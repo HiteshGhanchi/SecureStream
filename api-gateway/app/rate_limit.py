@@ -83,11 +83,12 @@ class RateLimiter:
                 # Redis answered but refused the script (for example a missing ACL permission): rate
                 # limiting is off until this is fixed, which is not an outage that heals itself.
                 logger.error("Rate limiting disabled: Redis refused the rate-limit script (%s)", e)
-            logger.warning(
-                "Rate limiting disabled for %ss: Redis unavailable (%s)",
-                self.redis_retry_seconds,
-                type(e).__name__,
-            )
+            else:
+                logger.warning(
+                    "Rate limiting disabled for %ss: Redis unavailable (%s)",
+                    self.redis_retry_seconds,
+                    type(e).__name__,
+                )
             return Decision(allowed=True, degraded=True)
 
         allowed, index, retry = int(result[0]), int(result[1]), float(result[2])
