@@ -231,3 +231,16 @@ async def test_a_transaction_is_read():
     assert transaction is not None
     assert (transaction.status, transaction.subscription_id) == ("completed", "sub_1")
     assert seen[0].url.path == "/transactions/txn_1"
+
+
+async def test_one_unreadable_subscription_is_recorded_and_the_others_are_still_read():
+    odd = {**remote_subscription("sub_odd"), "items": []}  # a subscription without items
+    paddle, _ = paddle_with(
+        lambda _: httpx.Response(
+            200,
+            json={"data": [odd, remote_subscription("sub_ok")], "meta": {"pagination": {"has_more": False}}},
+        )
+    )
+    found = await paddle.get_subscriptions(["sub_odd", "sub_ok"])
+    assert sorted(found) == ["sub_ok"]
+    assert paddle.unparseable == ["sub_odd"]

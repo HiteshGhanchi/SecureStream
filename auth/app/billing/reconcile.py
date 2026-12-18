@@ -130,6 +130,8 @@ class ReconcileReport:
     # Repairs the webhook path judged stale: our row is already newer than the snapshot.
     skipped: list[dict[str, Any]] = field(default_factory=list)
     remote_missing: list[str] = field(default_factory=list)
+    # Provider subscriptions whose data could not be read; the rest of the run is not affected.
+    unparseable: list[str] = field(default_factory=list)
     remote_older: list[str] = field(default_factory=list)
     multiple_live: list[int] = field(default_factory=list)
     plans_changed: list[dict[str, Any]] = field(default_factory=list)
@@ -142,6 +144,7 @@ class ReconcileReport:
         """Findings a person should look at (repairs are not findings)."""
         return bool(
             self.failed
+            or self.unparseable
             or self.remote_missing
             or self.remote_older
             or self.multiple_live
@@ -157,6 +160,7 @@ class ReconcileReport:
             "skipped": self.skipped,
             "plans_changed": self.plans_changed,
             "remote_missing": self.remote_missing,
+            "unparseable": self.unparseable,
             "remote_older": self.remote_older,
             "multiple_live": self.multiple_live,
             "unmatched_webhooks_7d": self.unmatched_webhooks,
@@ -245,6 +249,7 @@ async def reconcile(
     report.checked_subscriptions = len(local_rows)
     known = {row.provider_subscription_id for row in local_rows}
     remote_by_id = await reader.get_subscriptions(sorted(known))
+    report.unparseable.extend(getattr(reader, "unparseable", []))
     for local in local_rows:
         remote = remote_by_id.get(local.provider_subscription_id)
         if remote is None:
@@ -281,6 +286,7 @@ async def reconcile(
             continue
         known.add(transaction.subscription_id)
         fetched = await reader.get_subscriptions([transaction.subscription_id])
+        report.unparseable.extend(getattr(reader, "unparseable", []))
         remote = fetched.get(transaction.subscription_id)
         if remote is None:
             report.remote_missing.append(transaction.subscription_id)

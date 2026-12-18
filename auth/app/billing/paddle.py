@@ -12,17 +12,21 @@ needs a handful of endpoints, so they are called directly (ADR 0010). Sources:
 - Get a transaction (reconciliation): https://developer.paddle.com/api-reference/transactions/get-transaction
 """
 
+import logging
 from datetime import datetime
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+from pydantic import ValidationError
 
 from app.billing.provider import BillingProviderError, ChangePreview, CheckoutSession, PortalLinks
 from app.billing.reconcile import RemoteSubscription, RemoteTransaction
 from app.models.db_models import BillingSubscription
 
 SANDBOX_BASE_URL = "https://sandbox-api.paddle.com"
+
+logger = logging.getLogger(__name__)
 
 
 class PaddleProvider:
@@ -31,6 +35,8 @@ class PaddleProvider:
     def __init__(
         self, api_key: str, timeout: float, transport: httpx.AsyncBaseTransport | None = None
     ) -> None:
+        # Ids of subscriptions the last get_subscriptions call could not read (reported by reconcile).
+        self.unparseable: list[str] = []
         self._client = httpx.AsyncClient(
             base_url=SANDBOX_BASE_URL,
             timeout=timeout,
@@ -158,13 +164,20 @@ class PaddleProvider:
     async def get_subscriptions(self, ids: list[str]) -> dict[str, RemoteSubscription]:
         """The current state of these subscriptions; ids Paddle does not know are left out."""
         found: dict[str, RemoteSubscription] = {}
+        self.unparseable = []
         for start in range(0, len(ids), self.LIST_PAGE_SIZE):
             chunk = ids[start : start + self.LIST_PAGE_SIZE]
             params: dict[str, str] = {"id": ",".join(chunk), "per_page": str(self.LIST_PAGE_SIZE)}
             while True:
                 body = await self._call("GET", "/subscriptions", params=params)
                 for raw in body.get("data") or []:
-                    remote = RemoteSubscription.from_raw(raw)
+                    # One odd subscription must not stop every other company from being checked.
+                    try:
+                        remote = RemoteSubscription.from_raw(raw)
+                    except (ValidationError, KeyError, ValueError, TypeError):
+                        self.unparseable.append(str(raw.get("id") if isinstance(raw, dict) else raw)[:64])
+                        logger.warning("Paddle subscription %s has an unexpected shape", self.unparseable[-1])
+                        continue
                     found[remote.id] = remote
                 after = _next_cursor(body)
                 if after is None:
