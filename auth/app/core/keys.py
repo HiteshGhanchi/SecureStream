@@ -98,6 +98,26 @@ def get_jwks() -> dict[str, list[dict[str, str]]]:
     return {"keys": keys}
 
 
+@lru_cache(maxsize=1)
+def _verification_keys() -> dict[str, RSAPublicKey]:
+    """Every public key a token may still be signed with, by key id: the current key and the
+    previous ones kept during a rotation (the same set the JWKS publishes)."""
+    keys = {get_signing_key().kid: get_signing_key().private_key.public_key()}
+    for path in settings.jwt_previous_public_key_paths:
+        public = load_public_key(path)
+        keys.setdefault(key_id(public), public)
+    return keys
+
+
+def get_verification_key(kid: str | None) -> RSAPublicKey | None:
+    """The public key for a token's `kid`; a token without one is checked against the current key."""
+    keys = _verification_keys()
+    if kid is None:
+        return keys[get_signing_key().kid]
+    return keys.get(kid)
+
+
 def clear_key_caches() -> None:
     get_signing_key.cache_clear()
     get_jwks.cache_clear()
+    _verification_keys.cache_clear()

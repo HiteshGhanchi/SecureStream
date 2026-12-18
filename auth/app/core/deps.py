@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.db import get_db
-from app.core.keys import SIGNING_ALGORITHM, get_signing_key
+from app.core.keys import SIGNING_ALGORITHM, get_verification_key
 from app.models.db_models import Company, Role, User
 from app.repositories.repository import get_company_by_id, get_user_by_id
 from app.services.token_service import ACCESS_TOKEN_TYPE
@@ -34,11 +34,16 @@ async def current_user(request: Request, db: AsyncSession = Depends(get_db)) -> 
     if scheme.lower() != "bearer" or not token:
         raise _unauthorized("Bearer token required")
     try:
-        if jwt.get_unverified_header(token).get("typ") != ACCESS_TOKEN_TYPE:
+        header = jwt.get_unverified_header(token)
+        if header.get("typ") != ACCESS_TOKEN_TYPE:
             raise _unauthorized("Wrong token type")
+        # The current key or a previous one kept during a rotation, as the other services accept.
+        verification_key = get_verification_key(header.get("kid"))
+        if verification_key is None:
+            raise _unauthorized("Invalid access token")
         claims = jwt.decode(
             token,
-            get_signing_key().private_key.public_key(),
+            verification_key,
             algorithms=[SIGNING_ALGORITHM],
             issuer=settings.jwt_issuer,
             audience="auth",

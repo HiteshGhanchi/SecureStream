@@ -190,3 +190,27 @@ async def test_jwks_endpoint():
     assert response.status_code == 200
     assert response.json() == keys.get_jwks()
     assert "max-age" in response.headers["cache-control"]
+
+
+def test_auth_itself_accepts_the_previous_key_during_rotation_and_refuses_unknown_keys(tmp_path, monkeypatch):
+    old_token = token_service.create_access_token(make_user(), "free").token
+    old_public = write_public(tmp_path / "old.pem", keys.get_signing_key().private_key)
+    new_key = write_private(
+        tmp_path / "new.pem", rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    )
+    monkeypatch.setattr(settings, "jwt_private_key_path", new_key)
+    monkeypatch.setattr(settings, "jwt_previous_public_key_paths", [old_public])
+    keys.clear_key_caches()
+
+    old_kid = pyjwt.get_unverified_header(old_token)["kid"]
+    assert keys.get_verification_key(old_kid) is not None
+    assert keys.get_verification_key(keys.get_signing_key().kid) is not None
+    assert keys.get_verification_key("no-such-key") is None
+    # The key the token names is the one that verifies it.
+    pyjwt.decode(
+        old_token,
+        keys.get_verification_key(old_kid),
+        algorithms=["RS256"],
+        issuer=settings.jwt_issuer,
+        audience="auth",
+    )
