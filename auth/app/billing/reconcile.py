@@ -304,7 +304,12 @@ async def reconcile(
     # 3. Company plans follow their live subscriptions.
     company_ids = (await db.scalars(select(BillingSubscription.company_id).distinct())).all()
     for company_id in company_ids:
+        # Under the same row lock the webhooks take, so a plan a webhook just committed is not
+        # overwritten with one computed from older rows.
+        await billing_service._lock_company(db, company_id)  # noqa: SLF001
         await billing_service.recompute_company_plan(db, company_id)
+        if apply:
+            await db.commit()
     await db.flush()
     plans_after = dict((await db.execute(select(Company.id, Company.plan))).tuples().all())
     report.plans_changed = [
