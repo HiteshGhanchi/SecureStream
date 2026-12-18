@@ -160,7 +160,11 @@ services:
       DATABASE_URL_FILE: /run/secrets/database_url
       JWT_PRIVATE_KEY_PATH: /run/secrets/jwt_signing_key
       SECRETS_KEKS_FILE: /run/secrets/secrets_keks
-      SECRETS_ACTIVE_KEK: prod-1
+      # Rotation (docs/RUNBOOK.md): add the new key id to secrets_keks, then set this to it.
+      SECRETS_ACTIVE_KEK: ${SECRETS_ACTIVE_KEK:-prod-1}
+      # While rotating the signing key: the old public key stays accepted, for example
+      # JWT_PREVIOUS_PUBLIC_KEY_PATHS='["/run/jwt_previous/old.pem"]' with the file in .secrets/prod/jwt_previous/.
+      JWT_PREVIOUS_PUBLIC_KEY_PATHS: ${JWT_PREVIOUS_PUBLIC_KEY_PATHS:-[]}
       PADDLE_WEBHOOK_SECRET_FILE: /run/secrets/paddle_webhook_secret
       # Used only with BILLING_PROVIDER=paddle. The API key is a secret file (placeholder until you
       # overwrite .secrets/prod/paddle_api_key); the client token is public by design.
@@ -216,6 +220,8 @@ services:
       target: runtime
     environment: *auth-env
     secrets: *auth-secrets
+    volumes:
+      - ./.secrets/prod/jwt_previous:/run/jwt_previous:ro
     expose:
       - "8000"
       - "9464"
