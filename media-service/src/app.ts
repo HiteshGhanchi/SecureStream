@@ -101,7 +101,13 @@ export function createApp({ config, db, storage, verify, tokens, mailer, logger 
   const deps = { db, storage, config, tokens, mailer }
   // Public: the credential is the playback token in the path, or the recipient's viewer token.
   // Each mount records its path first, for the route label of the request metric (metrics.ts).
-  const mount = (path: string, ...handlers: express.RequestHandler[]) => app.use(path, markMount(path), ...handlers)
+  // The list is also read by tests/openapi.test.ts, which compares the real routes with the spec.
+  const mounted: { path: string; handlers: express.RequestHandler[] }[] = []
+  app.locals['mounts'] = mounted
+  const mount = (path: string, ...handlers: express.RequestHandler[]) => {
+    mounted.push({ path, handlers })
+    return app.use(path, markMount(path), ...handlers)
+  }
   mount(MOUNTS.playback, playbackRoutes(deps))
   mount(MOUNTS.share, recipientRoutes(deps))
   // Everything else needs a valid access token (ADR 0002). Paths match the gateway prefix.

@@ -3,34 +3,34 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Router } from 'express'
 import { describe, expect, it } from 'vitest'
-import { MOUNTS } from '../src/mounts.js'
 import { operationKeys, render } from '../src/openapi.js'
-import { playbackRoutes } from '../src/playback.js'
-import { recipientRoutes, sharingRoutes } from '../src/sharing.js'
-import { usageRoutes } from '../src/usage.js'
-import { videoRoutes } from '../src/videos/routes.js'
+import { buildApp } from './helpers.js'
 
 const SPEC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../openapi.json')
 
-// The routers only close over their dependencies while building, so stand-ins are enough here.
-const anything: never = new Proxy({}, { get: () => 1 }) as never
-
 interface Layer {
   route?: { path: string; methods: Record<string, boolean> }
+  handle?: { stack?: Layer[] }
 }
 
-function routesOf(router: Router, mount: string): string[] {
-  const keys: string[] = []
-  for (const layer of (router as unknown as { stack: Layer[] }).stack) {
-    if (!layer.route) continue
-    for (const method of Object.keys(layer.route.methods)) {
-      const full = `${mount}${layer.route.path}`.replace(/:([A-Za-z]+)/g, '{$1}').replace(/\/+$/, '')
-      keys.push(`${method.toUpperCase()} ${full}`)
-    }
-  }
-  return keys
+const toKeys = (mount: string, layers: Layer[]): string[] =>
+  layers.flatMap((layer) =>
+    layer.route
+      ? Object.keys(layer.route.methods).map((method) => {
+          const full = `${mount}${layer.route!.path}`.replace(/:([A-Za-z0-9_]+)/g, '{$1}').replace(/\/+$/, '')
+          return `${method.toUpperCase()} ${full}`
+        })
+      : [],
+  )
+
+/** Every route of the real app: the ones on the app itself, and those of each mounted router. */
+function registeredRoutes(): string[] {
+  const app = buildApp()
+  const own = toKeys('', (app as unknown as { router: { stack: Layer[] } }).router.stack)
+  const mounted = app.locals['mounts'] as { path: string; handlers: { stack?: Layer[] }[] }[]
+  const nested = mounted.flatMap(({ path, handlers }) => handlers.flatMap((h) => (h.stack ? toKeys(path, h.stack) : [])))
+  return [...own, ...nested].sort()
 }
 
 describe('OpenAPI document', () => {
@@ -38,18 +38,8 @@ describe('OpenAPI document', () => {
     expect(readFileSync(SPEC, 'utf8'), 'out of date: run `npm run openapi` in media-service/').toBe(render())
   })
 
-  it('lists exactly the routes the code registers', () => {
-    const deps = { db: anything, storage: anything, config: anything, tokens: anything, mailer: anything }
-    const registered = [
-      'GET /health',
-      'GET /ready',
-      ...routesOf(playbackRoutes(deps), MOUNTS.playback),
-      ...routesOf(recipientRoutes(deps), MOUNTS.share),
-      ...routesOf(videoRoutes(anything, anything, anything), MOUNTS.videos),
-      ...routesOf(sharingRoutes(deps), MOUNTS.videos),
-      ...routesOf(usageRoutes(anything, anything), MOUNTS.usage),
-    ].sort()
-    expect(operationKeys()).toEqual(registered)
+  it('lists exactly the routes the real app registers', () => {
+    expect(operationKeys()).toEqual(registeredRoutes())
   })
 
   it('describes request bodies from the validation schemas', () => {
