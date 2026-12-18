@@ -5,6 +5,19 @@ name: prod-smoke
 # journey against it, then a backup and a restore drill. Not on every push: only when what it checks
 # changes, weekly, and by hand.
 on:
+  pull_request:
+    paths:
+      - "docker-compose.prod.yml"
+      - "docker-compose.yml"
+      - "**/Dockerfile"
+      - "scripts/**"
+      - "infra/**"
+      - "auth/**"
+      - "api-gateway/**"
+      - "media-service/**"
+      - "video-processor/**"
+      - "frontend/**"
+      - ".github/workflows/prod-smoke.yml"
   push:
     branches: [main]
     paths:
@@ -17,6 +30,9 @@ on:
       - "scripts/restore-db.sh"
       - "scripts/loadtest.sh"
       - "loadtest/**"
+      - "media-service/**"
+      - "video-processor/**"
+      - "frontend/**"
       - "infra/**"
       - "auth/**"
       - "api-gateway/**"
@@ -70,10 +86,15 @@ jobs:
           done
           # Redis refuses clients without the gateway's password.
           $P exec -T redis redis-cli ping | grep -q NOAUTH
+          # Rate limiting really runs: the gateway's Redis user may run its script. Every request above
+          # went through it; a refused script would be logged and the request let through.
+          if $P logs --no-color api-gateway | grep -qE 'Rate limiting disabled'; then
+            echo "rate limiting is off"; $P logs --no-color api-gateway | grep 'Rate limiting disabled'; exit 1
+          fi
           # No secret value in any app container's environment, only *_FILE paths.
           for service in auth api-gateway media-service media-worker video-processor; do
             env="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$($P ps -q "$service")")"
-            if grep -E '^[A-Z_]*(PASSWORD|SECRET|KEKS|DATABASE_URL|REDIS_URL|ACCESS_KEY_ID|SECRET_ACCESS_KEY)=' <<< "$env"; then
+            if grep -qE '^[A-Z_]*(PASSWORD|SECRET|KEKS|DATABASE_URL|REDIS_URL|ACCESS_KEY_ID|SECRET_ACCESS_KEY|API_KEY)=' <<< "$env"; then
               echo "$service has a secret in its environment"; exit 1
             fi
           done
