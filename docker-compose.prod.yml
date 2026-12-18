@@ -192,7 +192,7 @@ services:
       auth-postgres:
         condition: service_healthy
 
-  # Opt-in (`docker compose -f docker-compose.prod.yml --profile demo run --rm auth-demo-bootstrap`): creates the two demo companies backed by the Keycloak stand-in. Uses
+  # Opt-in (`make prod-seed`, which also uploads the sample videos): creates the two demo companies backed by the Keycloak stand-in. Uses
   # the dev image, which is the only one that contains seed.py; the auth service never runs it.
   auth-demo-bootstrap:
     <<: *hardened
