@@ -62,23 +62,40 @@ for w in "${writers[@]}"; do
 done
 if [[ ${#running[@]} -gt 0 ]]; then
   echo "stopping ${running[*]}"
-  # Start them again whatever happens below: a failed restore must not leave the stack half down.
-  trap '$COMPOSE start "${running[@]}" || echo "could not restart ${running[*]}; start them by hand"' EXIT
   $COMPOSE stop "${running[@]}"
 fi
+scratch="restore_tmp_$$"
+live_emptied=false
+# Whatever happens below: drop the scratch database, and start the services again, unless the live
+# database was emptied and its restore failed (then they stay stopped rather than run on nothing).
+finish() {
+  local status=$?
+  trap - EXIT
+  psql_admin "drop database if exists $scratch with (force)" > /dev/null 2>&1 || true
+  if [[ "$live_emptied" == true ]]; then
+    echo "LIVE RESTORE FAILED: the live database is empty; services left stopped; rerun with $file"
+    exit 1
+  fi
+  if [[ ${#running[@]} -gt 0 ]] && ! $COMPOSE start "${running[@]}"; then
+    echo "could not restart ${running[*]}; start them by hand"
+    exit 1
+  fi
+  exit "$status"
+}
+trap finish EXIT
 live=$($COMPOSE exec -T "$svc" sh -c 'echo "$POSTGRES_DB"')
 # Recreate the database instead of cleaning it: tables from migrations newer than the dump would
 # survive a --clean restore and make the next migration fail with "already exists". The restore
 # runs into a scratch database first, so a bad dump never costs the live data.
-scratch="restore_tmp_$$"
 psql_admin "drop database if exists $scratch with (force)" > /dev/null
 psql_admin "create database $scratch" > /dev/null
 if ! restore_into "$scratch"; then
-  psql_admin "drop database if exists $scratch with (force)" > /dev/null
   echo "restore failed; the live database was not touched"; exit 1
 fi
 psql_admin "drop database $scratch with (force)" > /dev/null
+live_emptied=true
 psql_admin "drop database \"$live\" with (force)" > /dev/null
 psql_admin "create database \"$live\"" > /dev/null
 restore_into "$live"
+live_emptied=false
 echo "restored $file over $live"
