@@ -132,7 +132,7 @@ prod-down: ## Stop the local production stack (keeps its data volumes)
 	$(COMPOSE_PROD) --profile observability --profile demo --profile edge down
 
 prod-reset: ## Stop the production stack and delete its data volumes (the secrets are kept)
-	$(COMPOSE_PROD) --profile observability --profile demo down --volumes
+	$(COMPOSE_PROD) --profile observability --profile demo --profile edge down --volumes
 	@echo "Volumes deleted. The secrets in .secrets/prod/ are kept; delete that folder yourself for new ones."
 
 backup: ## Back up both dev databases into backups/<timestamp>/ (keeps the newest 7)

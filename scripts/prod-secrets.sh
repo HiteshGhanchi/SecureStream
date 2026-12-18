@@ -13,6 +13,8 @@ mkdir -p "$DIR"
 chmod 700 .secrets "$DIR"
 # Old public signing keys stay here while a key rotation is in progress (compose mounts this folder).
 mkdir -p "$DIR/jwt_previous"
+# The auth container runs as another user and must be able to read the old public keys placed here.
+chmod 755 "$DIR/jwt_previous"
 # Containers run as other users (10001, 1000, 101) and compose secrets keep the host owner, so the
 # files are world-readable inside a directory only this user can open.
 umask 022
