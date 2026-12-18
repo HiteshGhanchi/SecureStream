@@ -12,4 +12,6 @@ regexes = [
   '''dev-only-[a-z-]*-do-not-use-in-prod''',
   '''local-development-secret''',
   '''test-secret(-not-real)?''',
+  # The throwaway placeholder settings that `make openapi` gives auth so it can be imported.
+  '''0123456789abcdef0123456789abcdef''',
 ]
