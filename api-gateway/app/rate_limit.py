@@ -8,6 +8,7 @@ Redis is left alone for a few seconds instead of adding its timeout to every req
 
 import logging
 import math
+import secrets
 import time
 from dataclasses import dataclass
 
@@ -75,7 +76,14 @@ class RateLimiter:
         try:
             result = await self._script(
                 keys=[limit.key for limit in limits],
-                args=[time.time(), self.window_seconds, request_id, *[limit.requests for limit in limits]],
+                # One entry per request, whatever id the client chose: with a repeated X-Request-Id a sorted
+                # set would keep a single member and the limit would never be reached.
+                args=[
+                    time.time(),
+                    self.window_seconds,
+                    f"{request_id}:{secrets.token_hex(8)}",
+                    *[limit.requests for limit in limits],
+                ],
             )
         except (RedisError, OSError, TimeoutError) as e:
             self._skip_until = time.monotonic() + self.redis_retry_seconds

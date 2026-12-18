@@ -90,6 +90,15 @@ async def test_real_redis_enforces_the_window(real_redis) -> None:
     assert 1 <= refused.retry_after <= 60
 
 
+async def test_a_repeated_request_id_does_not_get_around_the_limit(real_redis) -> None:
+    limiter = RateLimiter(real_redis, window_seconds=60, redis_retry_seconds=5)
+    limit = Limit("ip", unique("same-id"), 3)
+
+    results = [(await limiter.check([limit], "same-id")).allowed for _ in range(5)]
+
+    assert results == [True, True, True, False, False]
+
+
 async def test_real_redis_company_limit_spans_users_and_refusals_use_no_capacity(real_redis) -> None:
     limiter = RateLimiter(real_redis, window_seconds=60, redis_retry_seconds=5)
     company_key = unique("company")
