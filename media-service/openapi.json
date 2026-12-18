@@ -1,0 +1,1952 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SecureStream media service",
+    "version": "1.0.0",
+    "description": "Videos, uploads, share links, recipient verification, playback and usage. Reached through the API gateway, which verifies the access token. Error bodies are {detail, code, details, request_id}."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8001",
+      "description": "Through the gateway (local stack)"
+    }
+  ],
+  "tags": [
+    {
+      "name": "ops"
+    },
+    {
+      "name": "videos"
+    },
+    {
+      "name": "playback"
+    },
+    {
+      "name": "sharing"
+    },
+    {
+      "name": "recipient"
+    },
+    {
+      "name": "usage"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Liveness",
+        "operationId": "get_health",
+        "responses": {
+          "200": {
+            "description": "The process is up."
+          }
+        },
+        "security": []
+      }
+    },
+    "/ready": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Readiness",
+        "description": "Answers 503 when the database does not respond.",
+        "operationId": "get_ready",
+        "responses": {
+          "200": {
+            "description": "The database answers."
+          },
+          "503": {
+            "description": "The database does not answer."
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/media/videos/uploads": {
+      "post": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Start an upload",
+        "description": "Creates the video (status pending_upload) and returns a presigned form to post the file to storage. The server chooses the storage key. Refused when the plan’s storage or processing minutes would be exceeded (403 plan_limit_reached), the file is too large (413 too_large) or its type is not allowed (415 unsupported_type).",
+        "operationId": "post_api_media_videos_uploads",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "filename": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "contentType": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "sizeBytes": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 5000
+                  }
+                },
+                "required": [
+                  "filename",
+                  "contentType",
+                  "sizeBytes"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The video row and the storage form.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadStarted"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/media/videos/{id}/upload-complete": {
+      "post": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Finish an upload",
+        "description": "Checks the object in storage against what was declared, marks the video uploaded and queues transcoding. Safe to call twice. Only the uploader.",
+        "operationId": "post_api_media_videos_id_upload_complete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The video.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/media/videos": {
+      "get": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "List the company’s videos",
+        "description": "Newest first, with keyset pagination. Unfinished uploads are shown only to their uploader.",
+        "operationId": "get_api_media_videos",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "description": "Matches the title and description, case-insensitive."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending_upload",
+                "uploaded",
+                "processing",
+                "ready",
+                "failed"
+              ]
+            }
+          },
+          {
+            "name": "uploader",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "me"
+              ]
+            },
+            "description": "Only the caller’s own videos."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The next_cursor of the previous page."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/media/videos/{id}": {
+      "get": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Get one video",
+        "operationId": "get_api_media_videos_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The video.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Edit title or description",
+        "description": "The uploader, or an owner or admin.",
+        "operationId": "patch_api_media_videos_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 5000
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated video.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Delete a video",
+        "description": "Removes the stored files and the row. The uploader, or an owner or admin.",
+        "operationId": "delete_api_media_videos_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/media/videos/{id}/playback": {
+      "post": {
+        "tags": [
+          "playback"
+        ],
+        "summary": "Watch a video as a signed-in employee",
+        "description": "Starts a playback session and returns a short-lived playback token inside the URLs. Counts as a view.",
+        "operationId": "post_api_media_videos_id_playback",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/media/videos/{id}/shares": {
+      "post": {
+        "tags": [
+          "sharing"
+        ],
+        "summary": "Share a video with recipients",
+        "description": "Creates one link per email address (up to 20) and emails each recipient. Counts against the plan’s active links (403 plan_limit_reached).",
+        "operationId": "post_api_media_videos_id_shares",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "emails": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 320,
+                      "format": "email",
+                      "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                    }
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  "max_views": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                  },
+                  "message": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "emails"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new links.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharesCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "get": {
+        "tags": [
+          "sharing"
+        ],
+        "summary": "List a video’s share links",
+        "description": "The newest 500, with how far each recipient watched.",
+        "operationId": "get_api_media_videos_id_shares",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The links.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharesList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/media/videos/{id}/shares/{shareId}": {
+      "delete": {
+        "tags": [
+          "sharing"
+        ],
+        "summary": "Revoke a share link",
+        "description": "Idempotent: an already revoked link keeps its first revocation time.",
+        "operationId": "delete_api_media_videos_id_shares_shareId",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "shareId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked."
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/media/videos/{id}/views": {
+      "get": {
+        "tags": [
+          "sharing"
+        ],
+        "summary": "Who watched and how far",
+        "description": "The newest 200 playback sessions of the video.",
+        "operationId": "get_api_media_videos_id_views",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The sessions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Views"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/media/usage": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "The company’s usage this month next to its plan limits",
+        "operationId": "get_api_media_usage",
+        "responses": {
+          "200": {
+            "description": "Usage and limits (null means unlimited).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Usage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/media/share/{slug}": {
+      "get": {
+        "tags": [
+          "recipient"
+        ],
+        "summary": "What a recipient sees before proving who they are",
+        "description": "No title and no poster, only the status of the link.",
+        "operationId": "get_api_media_share_slug",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "description": "12 letters and digits.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-Za-z]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The link’s status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareLanding"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/media/share/{slug}/code": {
+      "post": {
+        "tags": [
+          "recipient"
+        ],
+        "summary": "Email a one-time code to the recipient",
+        "description": "Always sent to the address the link was made for. Refused while the link is not active (403 link_revoked, 410 link_expired or link_exhausted, 409 video_unavailable). Rate limited per link; a Retry-After header says how long to wait.",
+        "operationId": "post_api_media_share_slug_code",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "description": "12 letters and digits.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-Za-z]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The code was sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeSent"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/media/share/{slug}/verify": {
+      "post": {
+        "tags": [
+          "recipient"
+        ],
+        "summary": "Exchange the emailed code for a viewer token",
+        "description": "Wrong codes answer 400 invalid_code; too many answer 429 too_many_attempts and the code must be requested again.",
+        "operationId": "post_api_media_share_slug_verify",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "description": "12 letters and digits.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-Za-z]{12}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^\\d{6}$"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The viewer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Verified"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/media/share/{slug}/playback": {
+      "post": {
+        "tags": [
+          "recipient"
+        ],
+        "summary": "Watch as a verified recipient",
+        "description": "Send the viewer token as a Bearer credential. It is good for this link only. Counts as a view unless it resumes a recent session.",
+        "operationId": "post_api_media_share_slug_playback",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "description": "12 letters and digits.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-Za-z]{12}$"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Bearer <viewer_token>"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/media/playback/{token}/master.m3u8": {
+      "get": {
+        "tags": [
+          "playback"
+        ],
+        "summary": "HLS master playlist",
+        "description": "The credential is the playback token in the path. Renditions are rewritten to this API.",
+        "operationId": "get_api_media_playback_token_master_m3u8",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "The playback token from a playback start. It is the credential.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "An HLS playlist.",
+            "content": {
+              "application/vnd.apple.mpegurl": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/media/playback/{token}/{rendition}/index.m3u8": {
+      "get": {
+        "tags": [
+          "playback"
+        ],
+        "summary": "HLS playlist of one rendition",
+        "description": "Segment URLs in it are presigned storage URLs and expire quickly.",
+        "operationId": "get_api_media_playback_token_rendition_index_m3u8",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "The playback token from a playback start. It is the credential.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rendition",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{2,4}p$"
+            },
+            "description": "For example 720p."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "An HLS playlist.",
+            "content": {
+              "application/vnd.apple.mpegurl": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/media/playback/{token}/heartbeat": {
+      "post": {
+        "tags": [
+          "playback"
+        ],
+        "summary": "Report playback progress",
+        "description": "Sent every heartbeat_interval_seconds. Heartbeats that arrive much faster than that are ignored.",
+        "operationId": "post_api_media_playback_token_heartbeat",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "The playback token from a playback start. It is the credential.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "position_seconds": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400
+                  },
+                  "playing": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "position_seconds",
+                  "playing"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Accepted (or ignored)."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          }
+        },
+        "security": []
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "The access token issued by the auth service."
+      }
+    },
+    "responses": {
+      "Error400": {
+        "description": "Invalid request (code invalid_request or invalid_body).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error401": {
+        "description": "Missing, invalid or expired credential.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error403": {
+        "description": "The role cannot do this, or a plan limit was reached (code plan_limit_reached).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error404": {
+        "description": "Not found. A resource of another company looks the same as one that does not exist.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error429": {
+        "description": "Rate limited by the gateway (the gateway answers; see its Retry-After header).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "Stable machine-readable code, for example not_found or plan_limit_reached."
+          },
+          "details": {
+            "description": "Extra data for some codes (the plan limit, the allowed types)."
+          },
+          "request_id": {
+            "type": "string",
+            "description": "The X-Request-Id of the request; quote it when reporting a problem."
+          }
+        },
+        "required": [
+          "detail",
+          "request_id"
+        ],
+        "additionalProperties": false
+      },
+      "Video": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending_upload",
+              "uploaded",
+              "processing",
+              "ready",
+              "failed"
+            ]
+          },
+          "uploader": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "display": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "display"
+            ],
+            "additionalProperties": false
+          },
+          "original_filename": {
+            "type": "string"
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer"
+          },
+          "duration_seconds": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "renditions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "width": {
+                  "type": "integer"
+                },
+                "height": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "name",
+                "width",
+                "height"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "thumbnail_url": {
+            "oneOf": [
+              {
+                "type": "string",
+                "description": "Presigned and short-lived: the bucket is private."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "poster_url": {
+            "oneOf": [
+              {
+                "type": "string",
+                "description": "Presigned and short-lived."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "view_count": {
+            "type": "integer"
+          },
+          "failure_reason": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "uploaded_at": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "description",
+          "status",
+          "uploader",
+          "original_filename",
+          "content_type",
+          "size_bytes",
+          "duration_seconds",
+          "renditions",
+          "thumbnail_url",
+          "poster_url",
+          "view_count",
+          "failure_reason",
+          "created_at",
+          "updated_at",
+          "uploaded_at"
+        ],
+        "additionalProperties": false
+      },
+      "VideoEnvelope": {
+        "type": "object",
+        "properties": {
+          "video": {
+            "$ref": "#/components/schemas/Video"
+          }
+        },
+        "required": [
+          "video"
+        ],
+        "additionalProperties": false
+      },
+      "UploadStarted": {
+        "type": "object",
+        "properties": {
+          "video": {
+            "$ref": "#/components/schemas/Video"
+          },
+          "upload": {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "POST"
+                ]
+              },
+              "url": {
+                "type": "string",
+                "description": "Presigned storage URL; post the file there, not to this API."
+              },
+              "fields": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Form fields to send before the file."
+              },
+              "expires_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "method",
+              "url",
+              "fields",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "video",
+          "upload"
+        ],
+        "additionalProperties": false
+      },
+      "VideoPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Video"
+            }
+          },
+          "next_cursor": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "Share": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "url": {
+            "type": "string",
+            "description": "The recipient link (the app address plus /s/<slug>)."
+          },
+          "recipient_email": {
+            "type": "string",
+            "format": "email"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "revoked",
+              "expired",
+              "exhausted",
+              "unavailable"
+            ]
+          },
+          "expires_at": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_views": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "view_count": {
+            "type": "integer"
+          },
+          "last_viewed_at": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revoked_at": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "display": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "display"
+            ],
+            "additionalProperties": false
+          },
+          "max_position_seconds": {
+            "type": "integer"
+          },
+          "watched_seconds": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "recipient_email",
+          "status",
+          "expires_at",
+          "max_views",
+          "view_count",
+          "last_viewed_at",
+          "revoked_at",
+          "created_at",
+          "created_by",
+          "max_position_seconds",
+          "watched_seconds"
+        ],
+        "additionalProperties": false
+      },
+      "SharesCreated": {
+        "type": "object",
+        "properties": {
+          "shares": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Share"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "email_sent": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "email_sent"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "shares"
+        ],
+        "additionalProperties": false
+      },
+      "SharesList": {
+        "type": "object",
+        "properties": {
+          "shares": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Share"
+            }
+          }
+        },
+        "required": [
+          "shares"
+        ],
+        "additionalProperties": false
+      },
+      "Views": {
+        "type": "object",
+        "properties": {
+          "views": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "session_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "viewer": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "recipient"
+                      ]
+                    },
+                    "email": {
+                      "type": "string"
+                    },
+                    "user_id": {
+                      "oneOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "share_id": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "email",
+                    "user_id",
+                    "share_id"
+                  ],
+                  "additionalProperties": false
+                },
+                "counted_as_view": {
+                  "type": "boolean"
+                },
+                "started_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "last_seen_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "max_position_seconds": {
+                  "type": "integer"
+                },
+                "watched_seconds": {
+                  "type": "integer"
+                },
+                "completed": {
+                  "type": "boolean",
+                  "description": "The furthest position reached 90% of the duration."
+                }
+              },
+              "required": [
+                "session_id",
+                "viewer",
+                "counted_as_view",
+                "started_at",
+                "last_seen_at",
+                "max_position_seconds",
+                "watched_seconds",
+                "completed"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "views"
+        ],
+        "additionalProperties": false
+      },
+      "PlaybackStarted": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "playlist_url": {
+            "type": "string",
+            "description": "HLS master playlist. The playback token is part of the path."
+          },
+          "heartbeat_url": {
+            "type": "string"
+          },
+          "heartbeat_interval_seconds": {
+            "type": "integer"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The playback token stops working at this time."
+          },
+          "watermark": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "The viewer’s email, drawn over the video."
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "session_id",
+          "playlist_url",
+          "heartbeat_url",
+          "heartbeat_interval_seconds",
+          "expires_at",
+          "watermark"
+        ],
+        "additionalProperties": false
+      },
+      "Usage": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "string"
+          },
+          "period": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "end": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "additionalProperties": false
+          },
+          "storage_bytes": {
+            "type": "integer"
+          },
+          "transcode_seconds": {
+            "type": "integer"
+          },
+          "active_links": {
+            "type": "integer"
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "integer"
+              },
+              "storage_bytes": {
+                "oneOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "transcode_minutes": {
+                "oneOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "active_links": {
+                "oneOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "max_upload_bytes": {
+                "type": "integer"
+              },
+              "leak_tracing": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "v",
+              "storage_bytes",
+              "transcode_minutes",
+              "active_links",
+              "max_upload_bytes",
+              "leak_tracing"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "plan",
+          "period",
+          "storage_bytes",
+          "transcode_seconds",
+          "active_links",
+          "limits"
+        ],
+        "additionalProperties": false
+      },
+      "ShareLanding": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "revoked",
+              "expired",
+              "exhausted",
+              "unavailable"
+            ]
+          },
+          "shared_by": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recipient": {
+            "type": "string",
+            "description": "The recipient address with most of the name hidden."
+          },
+          "expires_at": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "shared_by",
+          "recipient",
+          "expires_at"
+        ],
+        "additionalProperties": false
+      },
+      "CodeSent": {
+        "type": "object",
+        "properties": {
+          "sent_to": {
+            "type": "string"
+          },
+          "expires_in_seconds": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sent_to",
+          "expires_in_seconds"
+        ],
+        "additionalProperties": false
+      },
+      "Verified": {
+        "type": "object",
+        "properties": {
+          "viewer_token": {
+            "type": "string",
+            "description": "Bearer token for POST /api/media/share/{slug}/playback; good for this link only."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "video": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "duration_seconds": {
+                "oneOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "poster_url": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "title",
+              "duration_seconds",
+              "poster_url"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "viewer_token",
+          "expires_at",
+          "video"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

@@ -13,7 +13,8 @@
     "typecheck": "npm run generate && tsc -p tsconfig.typecheck.json",
     "test": "npm run generate && vitest run --project unit",
     "test:integration": "npm run generate && vitest run --project integration",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "openapi": "tsx src/openapi-export.ts openapi.json"
   },
   "keywords": [],
   "author": "",

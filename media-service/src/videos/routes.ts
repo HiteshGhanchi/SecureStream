@@ -18,7 +18,7 @@ const STATUSES = ['pending_upload', 'uploaded', 'processing', 'ready', 'failed']
 const title = z.string().trim().min(1).max(200)
 const description = z.string().trim().max(5000)
 
-const createUploadBody = z.object({
+export const createUploadBody = z.object({
   filename: z.string().trim().min(1).max(255),
   contentType: z.string().trim().toLowerCase().max(100),
   sizeBytes: z.number().int().positive(),
@@ -26,14 +26,14 @@ const createUploadBody = z.object({
   description: description.optional(),
 })
 
-const updateBody = z
+export const updateBody = z
   .object({ title: title.optional(), description: description.optional() })
   .strict()
   .refine((body) => body.title !== undefined || body.description !== undefined, {
     message: 'Nothing to update',
   })
 
-const listQuery = z.object({
+export const listQuery = z.object({
   q: z.string().trim().max(200).optional(),
   status: z.enum(STATUSES).optional(),
   uploader: z.literal('me').optional(),

@@ -39,7 +39,7 @@ export function maskEmail(email: string): string {
   return `${local.slice(0, 1)}${'*'.repeat(Math.max(1, Math.min(local.length - 1, 6)))}@${domain}`
 }
 
-const createSharesBody = z
+export const createSharesBody = z
   .object({
     emails: z
       .array(z.email().trim().toLowerCase().max(320))
@@ -52,7 +52,7 @@ const createSharesBody = z
   })
   .strict()
 
-const verifyBody = z.object({ code: z.string().regex(/^\d{6}$/, 'The code is 6 digits') }).strict()
+export const verifyBody = z.object({ code: z.string().regex(/^\d{6}$/, 'The code is 6 digits') }).strict()
 
 const uuid = z.uuid()
 const slugParam = z.string().regex(/^[0-9A-Za-z]{12}$/)

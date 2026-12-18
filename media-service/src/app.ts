@@ -10,6 +10,7 @@ import { errorHandler, notFoundHandler } from './errors.js'
 import { createLogger } from './log.js'
 import type { Mailer } from './mailer.js'
 import { httpMetrics, markMount } from './metrics.js'
+import { MOUNTS } from './mounts.js'
 import { playbackRoutes } from './playback.js'
 import { recipientRoutes, sharingRoutes } from './sharing.js'
 import type { Storage } from './storage.js'
@@ -101,11 +102,11 @@ export function createApp({ config, db, storage, verify, tokens, mailer, logger 
   // Public: the credential is the playback token in the path, or the recipient's viewer token.
   // Each mount records its path first, for the route label of the request metric (metrics.ts).
   const mount = (path: string, ...handlers: express.RequestHandler[]) => app.use(path, markMount(path), ...handlers)
-  mount('/api/media/playback', playbackRoutes(deps))
-  mount('/api/media/share', recipientRoutes(deps))
+  mount(MOUNTS.playback, playbackRoutes(deps))
+  mount(MOUNTS.share, recipientRoutes(deps))
   // Everything else needs a valid access token (ADR 0002). Paths match the gateway prefix.
-  mount('/api/media/videos', requireAuth(verify), videoRoutes(db, storage, config), sharingRoutes(deps))
-  mount('/api/media/usage', requireAuth(verify), usageRoutes(db, config))
+  mount(MOUNTS.videos, requireAuth(verify), videoRoutes(db, storage, config), sharingRoutes(deps))
+  mount(MOUNTS.usage, requireAuth(verify), usageRoutes(db, config))
 
   app.use(notFoundHandler)
   app.use(errorHandler)

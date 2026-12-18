@@ -217,7 +217,7 @@ const PLAYLIST_HEADERS = {
   'Cache-Control': 'private, no-store',
 }
 
-const heartbeatBody = z.object({
+export const heartbeatBody = z.object({
   position_seconds: z.number().min(0).max(24 * 3600),
   playing: z.boolean(),
 })
