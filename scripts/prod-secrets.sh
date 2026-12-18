@@ -16,11 +16,12 @@ chmod 700 .secrets "$DIR"
 umask 022
 
 created=0
-hex() { openssl rand -hex "${1:-32}"; }
+hex() { local v; v="$(openssl rand -hex "${1:-32}")" && [[ -n "$v" ]] || { echo "openssl failed" >&2; exit 1; }; printf '%s' "$v"; }
 put() { # put NAME VALUE: write once
   local file="$DIR/$1"
   if [[ -e "$file" ]]; then return; fi
   # A failed command substitution (no openssl, no entropy) gives an empty value: stop, write nothing.
+  # Composite values (a JSON or URL around a generated part) are built from variables checked below.
   [[ -n "$2" ]] || { echo "empty value for $1"; exit 1; }
   # Written under another name and moved, so an interrupted run never leaves half a file behind.
   printf '%s\n' "$2" > "$file.tmp"
@@ -43,14 +44,17 @@ if [[ ! -e "$DIR/jwt_signing_key" ]]; then
   created=$((created + 1))
   echo "created $DIR/jwt_signing_key"
 fi
-put secrets_keks "{\"prod-1\": \"$(hex)\"}"
+kek="$(hex)"
+put secrets_keks "{\"prod-1\": \"$kek\"}"
 put paddle_webhook_secret "$(hex)"  # replace with the notification destination's secret for real Paddle
 put paddle_api_key "not-configured"   # replace with the sandbox API key to use BILLING_PROVIDER=paddle
 put playback_token_secret "$(hex)"
 
-put s3_media_access_key "media-$(hex 8)"
+id8="$(hex 8)"
+put s3_media_access_key "media-$id8"
 put s3_media_secret_key "$(hex)"
-put s3_processor_access_key "processor-$(hex 8)"
+id8="$(hex 8)"
+put s3_processor_access_key "processor-$id8"
 put s3_processor_secret_key "$(hex)"
 if [[ ! -e "$DIR/s3_config" ]]; then
   sed -e "s/@MEDIA_ACCESS_KEY@/$(get s3_media_access_key)/" \
