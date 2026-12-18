@@ -169,7 +169,7 @@ services:
       LOGIN_SUCCESS_REDIRECT_URL: ${FRONTEND_URL:-http://localhost:5173}/
       LOGIN_ERROR_REDIRECT_URL: ${FRONTEND_URL:-http://localhost:5173}/login
       PUBLIC_APP_URL: ${FRONTEND_URL:-http://localhost:5173}
-      CSRF_TRUSTED_ORIGINS: '["${FRONTEND_URL:-http://localhost:5173}", "http://localhost:8001"]'
+      CSRF_TRUSTED_ORIGINS: '["${FRONTEND_URL:-http://localhost:5173}", "${API_URL:-http://localhost:8001}"]'
       # Simulated billing unless Paddle sandbox credentials are set (docs/RUNBOOK.md).
       BILLING_PROVIDER: ${BILLING_PROVIDER:-fake}
       BILLING_FAKE_WEBHOOK_URL: http://api-gateway:8001/auth/billing/webhooks/paddle
@@ -178,7 +178,7 @@ services:
       # Real TXT lookups. The seeded companies' domains are verified already.
       DNS_VERIFICATION_MODE: dns
       SMTP_URL: smtp://mailpit:1025
-      OIDC_REDIRECT_BASE_URL: http://localhost:8001
+      OIDC_REDIRECT_BASE_URL: ${API_URL:-http://localhost:8001}
       OIDC_BACKCHANNEL_REWRITES: '{"http://localhost:8080": "http://keycloak:8080"}'
       METRICS_PORT: "9464"
     secrets: &auth-secrets
@@ -306,13 +306,13 @@ services:
       AUTH_JWKS_URL: http://auth:8000/auth/.well-known/jwks.json
       AWS_REGION: us-east-1
       AWS_ENDPOINT: http://object-storage:8333
-      AWS_PRESIGN_ENDPOINT: http://localhost:${S3_PORT:-8333}
+      AWS_PRESIGN_ENDPOINT: ${STORAGE_URL:-http://localhost:${S3_PORT:-8333}}
       AWS_ACCESS_KEY_ID_FILE: /run/secrets/s3_access_key
       AWS_SECRET_ACCESS_KEY_FILE: /run/secrets/s3_secret_key
       S3_RAW_BUCKET: securestream-raw
       S3_HLS_BUCKET: securestream-media
       PLAYBACK_TOKEN_SECRET_FILE: /run/secrets/playback_token_secret
-      PUBLIC_API_BASE_URL: http://localhost:8001
+      PUBLIC_API_BASE_URL: ${API_URL:-http://localhost:8001}
       PUBLIC_APP_URL: ${FRONTEND_URL:-http://localhost:5173}
       SMTP_URL: smtp://mailpit:1025
       METRICS_PORT: "9464"
@@ -415,11 +415,11 @@ services:
     build:
       context: ./frontend
       args:
-        VITE_API_BASE_URL: http://localhost:8001
+        VITE_API_BASE_URL: ${API_URL:-http://localhost:8001}
         VITE_DEV_TOOLS: "false"
     environment:
-      API_ORIGIN: http://localhost:8001
-      STORAGE_ORIGIN: http://localhost:${S3_PORT:-8333}
+      API_ORIGIN: ${API_URL:-http://localhost:8001}
+      STORAGE_ORIGIN: ${STORAGE_URL:-http://localhost:${S3_PORT:-8333}}
     ports:
       - "${BIND_HOST:-127.0.0.1}:${FRONTEND_PORT:-5173}:8080"
     healthcheck:
@@ -427,6 +427,34 @@ services:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
     depends_on:
       api-gateway:
+        condition: service_healthy
+
+  # --- Public edge, opt-in: `make prod-edge-up` (docs/DEPLOY_NOTES.md). Automatic HTTPS for three
+  # hostnames (app, API, files) in front of the frontend, the gateway and object storage. Keep BIND_HOST
+  # at 127.0.0.1: Caddy is then the only way in. Needs APP_HOST, API_HOST, FILES_HOST and ACME_EMAIL, and
+  # FRONTEND_URL, API_URL and STORAGE_URL set to the matching https:// addresses.
+  caddy:
+    <<: *hardened
+    image: caddy:2.10.2-alpine
+    profiles: ["edge"]
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      APP_HOST: ${APP_HOST:-}
+      API_HOST: ${API_HOST:-}
+      FILES_HOST: ${FILES_HOST:-}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+    depends_on:
+      frontend:
         condition: service_healthy
 
   # --- Observability, opt-in: `make prod-obs-up`. Grafana needs its admin password (no anonymous view).
@@ -485,3 +513,5 @@ volumes:
   object_storage_data:
   prometheus_data:
   processor_temp:
+  caddy_data:
+  caddy_config:

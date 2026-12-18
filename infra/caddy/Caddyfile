@@ -1,0 +1,31 @@
+# Public edge of the production stack (profile `edge`, docs/DEPLOY_NOTES.md). Caddy gets and renews
+# the certificates itself. Host and Authorization headers reach the backends unchanged, which the
+# S3 presigned URLs depend on (their signature covers the Host header).
+{
+	email {$ACME_EMAIL}
+	# Reached only from inside the container (the healthcheck).
+	admin 127.0.0.1:2019
+}
+
+(secure_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+}
+
+{$APP_HOST} {
+	import secure_headers
+	reverse_proxy frontend:8080
+}
+
+{$API_HOST} {
+	import secure_headers
+	reverse_proxy api-gateway:8001
+}
+
+{$FILES_HOST} {
+	import secure_headers
+	reverse_proxy object-storage:8333
+}

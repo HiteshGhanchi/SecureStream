@@ -15,7 +15,7 @@ MEDIA_TEST_DB := postgresql://postgres:postgres@localhost:$(MEDIA_DB_PORT)/media
 
 .DEFAULT_GOAL := help
 .PHONY: help setup up down reset logs ps test test-unit test-integration e2e lint fmt hooks obs-up obs-check trace scan test-tenancy \
-	prod-secrets prod-config-check prod-up prod-down prod-reset prod-ps prod-logs prod-obs-up backup prod-backup restore billing-reconcile
+	prod-secrets prod-config-check prod-up prod-down prod-reset prod-ps prod-logs prod-obs-up backup prod-backup restore billing-reconcile prod-edge-up
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -119,11 +119,17 @@ prod-up: prod-secrets ## Build and start the local production stack (not alongsi
 	$(COMPOSE_PROD) up -d --build --wait --wait-timeout 300
 	@$(COMPOSE_PROD) ps --format 'table {{.Service}}\t{{.Status}}'
 
+prod-edge-up: prod-secrets ## The production stack behind Caddy with HTTPS (needs APP_HOST API_HOST FILES_HOST ACME_EMAIL FRONTEND_URL API_URL STORAGE_URL, see docs/DEPLOY_NOTES.md)
+	@for v in APP_HOST API_HOST FILES_HOST ACME_EMAIL FRONTEND_URL API_URL STORAGE_URL; do \
+		if [ -z "$${!v}" ]; then echo "set $$v (docs/DEPLOY_NOTES.md)"; exit 1; fi; done
+	@case "$$BIND_HOST" in ""|127.0.0.1) ;; *) echo "BIND_HOST must stay 127.0.0.1 behind Caddy"; exit 1;; esac
+	$(COMPOSE_PROD) --profile edge up -d --build --wait --wait-timeout 300
+
 prod-obs-up: prod-up ## The production stack plus Prometheus and Grafana (admin password in .secrets/prod/)
 	$(COMPOSE_PROD) --profile observability up -d --wait --wait-timeout 300
 
 prod-down: ## Stop the local production stack (keeps its data volumes)
-	$(COMPOSE_PROD) --profile observability --profile demo down
+	$(COMPOSE_PROD) --profile observability --profile demo --profile edge down
 
 prod-reset: ## Stop the production stack and delete its data volumes (the secrets are kept)
 	$(COMPOSE_PROD) --profile observability --profile demo down --volumes
