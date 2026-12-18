@@ -6,9 +6,11 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-DIR="${PROD_SECRETS_DIR:-.secrets/prod}"
+# Fixed on purpose: docker-compose.prod.yml mounts exactly this folder.
+DIR=".secrets/prod"
+command -v openssl > /dev/null || { echo "needs openssl"; exit 1; }
 mkdir -p "$DIR"
-chmod 700 "$(dirname "$DIR")" "$DIR"
+chmod 700 .secrets "$DIR"
 # Containers run as other users (10001, 1000, 101) and compose secrets keep the host owner, so the
 # files are world-readable inside a directory only this user can open.
 umask 022
@@ -18,8 +20,12 @@ hex() { openssl rand -hex "${1:-32}"; }
 put() { # put NAME VALUE: write once
   local file="$DIR/$1"
   if [[ -e "$file" ]]; then return; fi
-  printf '%s\n' "$2" > "$file"
-  chmod 644 "$file"
+  # A failed command substitution (no openssl, no entropy) gives an empty value: stop, write nothing.
+  [[ -n "$2" ]] || { echo "empty value for $1"; exit 1; }
+  # Written under another name and moved, so an interrupted run never leaves half a file behind.
+  printf '%s\n' "$2" > "$file.tmp"
+  chmod 644 "$file.tmp"
+  mv -- "$file.tmp" "$file"
   created=$((created + 1))
   echo "created $file"
 }
@@ -31,8 +37,9 @@ put auth_database_url "postgresql+asyncpg://securestream:$(get auth_db_password)
 put media_database_url "postgresql://securestream:$(get media_db_password)@media-postgres:5432/mediastream_db"
 
 if [[ ! -e "$DIR/jwt_signing_key" ]]; then
-  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$DIR/jwt_signing_key" 2> /dev/null
-  chmod 644 "$DIR/jwt_signing_key"
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$DIR/jwt_signing_key.tmp" 2> /dev/null
+  chmod 644 "$DIR/jwt_signing_key.tmp"
+  mv -- "$DIR/jwt_signing_key.tmp" "$DIR/jwt_signing_key"
   created=$((created + 1))
   echo "created $DIR/jwt_signing_key"
 fi
@@ -49,8 +56,9 @@ if [[ ! -e "$DIR/s3_config" ]]; then
       -e "s/@MEDIA_SECRET_KEY@/$(get s3_media_secret_key)/" \
       -e "s/@PROCESSOR_ACCESS_KEY@/$(get s3_processor_access_key)/" \
       -e "s/@PROCESSOR_SECRET_KEY@/$(get s3_processor_secret_key)/" \
-      infra/seaweedfs/s3.prod.json.template > "$DIR/s3_config"
-  chmod 644 "$DIR/s3_config"
+      infra/seaweedfs/s3.prod.json.template > "$DIR/s3_config.tmp"
+  chmod 644 "$DIR/s3_config.tmp"
+  mv -- "$DIR/s3_config.tmp" "$DIR/s3_config"
   created=$((created + 1))
   echo "created $DIR/s3_config"
 fi
@@ -58,8 +66,9 @@ fi
 put redis_gateway_password "$(hex)"
 if [[ ! -e "$DIR/redis_acl" ]]; then
   # ACL files take no comments: drop the template's header.
-  sed -e '/^#/d' -e "s/@GATEWAY_PASSWORD@/$(get redis_gateway_password)/" infra/redis/users.acl.template > "$DIR/redis_acl"
-  chmod 644 "$DIR/redis_acl"
+  sed -e '/^#/d' -e "s/@GATEWAY_PASSWORD@/$(get redis_gateway_password)/" infra/redis/users.acl.template > "$DIR/redis_acl.tmp"
+  chmod 644 "$DIR/redis_acl.tmp"
+  mv -- "$DIR/redis_acl.tmp" "$DIR/redis_acl"
   created=$((created + 1))
   echo "created $DIR/redis_acl"
 fi
