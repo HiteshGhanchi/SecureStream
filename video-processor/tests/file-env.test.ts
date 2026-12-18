@@ -35,4 +35,13 @@ describe('applyFileEnv', () => {
   it('ignores an empty NAME_FILE', () => {
     expect(applyFileEnv({ X_FILE: '' })).not.toHaveProperty('X')
   })
+
+  it('reads only the named variables', () => {
+    const env = { SSL_CERT_FILE: secret('ca', 'not a secret') }
+    expect(applyFileEnv(env, ['DATABASE_URL'])).not.toHaveProperty('SSL_CERT')
+  })
+
+  it('refuses an empty secret file', () => {
+    expect(() => applyFileEnv({ DATABASE_URL_FILE: secret('empty', '\n') })).toThrow(/is empty/)
+  })
 })

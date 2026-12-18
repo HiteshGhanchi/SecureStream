@@ -39,3 +39,18 @@ def test_an_empty_file_variable_is_ignored():
     env = {"X_FILE": ""}
     assert apply_file_env(env) == []
     assert "X" not in env
+
+
+def test_only_the_named_variables_are_read(tmp_path):
+    ca = tmp_path / "ca.pem"
+    ca.write_text("not a secret")
+    env = {"SSL_CERT_FILE": str(ca)}
+    assert apply_file_env(env, names=("DATABASE_URL",)) == []
+    assert "SSL_CERT" not in env
+
+
+def test_an_empty_secret_file_is_refused(tmp_path):
+    empty = tmp_path / "empty"
+    empty.write_text("\n")
+    with pytest.raises(FileEnvError, match="DATABASE_URL_FILE.*is empty"):
+        apply_file_env({"DATABASE_URL_FILE": str(empty)})

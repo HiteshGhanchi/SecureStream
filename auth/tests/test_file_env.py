@@ -58,3 +58,18 @@ def test_a_json_secret_from_a_file_still_parses(tmp_path, monkeypatch):
         billing_provider="fake",
     )
     assert settings.secrets_keks == {"prod-1": "0123456789abcdef0123456789abcdef"}
+
+
+def test_only_the_named_variables_are_read(tmp_path):
+    ca = tmp_path / "ca.pem"
+    ca.write_text("not a secret")
+    env = {"SSL_CERT_FILE": str(ca)}
+    assert apply_file_env(env, names=("DATABASE_URL",)) == []
+    assert "SSL_CERT" not in env
+
+
+def test_an_empty_secret_file_is_refused(tmp_path):
+    empty = tmp_path / "empty"
+    empty.write_text("\n")
+    with pytest.raises(FileEnvError, match="DATABASE_URL_FILE.*is empty"):
+        apply_file_env({"DATABASE_URL_FILE": str(empty)})

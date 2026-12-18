@@ -39,12 +39,14 @@ const schema = z.object({
 
 export type Config = z.infer<typeof schema>
 
+export const SECRET_FILE_NAMES = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'] as const
+
 export class ConfigError extends Error {}
 
 type Env = Record<string, string | undefined>
 
 export function loadConfig(env: Env = process.env): Config {
-  const cleaned = Object.fromEntries(Object.entries(applyFileEnv(env)).filter(([, v]) => v !== undefined && v.trim() !== ''))
+  const cleaned = Object.fromEntries(Object.entries(applyFileEnv(env, SECRET_FILE_NAMES)).filter(([, v]) => v !== undefined && v.trim() !== ''))
   const result = schema.safeParse(cleaned)
   if (!result.success) {
     const names = [...new Set(result.error.issues.map((issue) => String(issue.path[0])))]

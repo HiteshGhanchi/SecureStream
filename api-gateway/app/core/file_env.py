@@ -6,7 +6,7 @@ the variable and the path, never the value.
 """
 
 import os
-from collections.abc import MutableMapping
+from collections.abc import Iterable, MutableMapping
 
 SUFFIX = "_FILE"
 
@@ -15,12 +15,21 @@ class FileEnvError(RuntimeError):
     pass
 
 
-def apply_file_env(environ: MutableMapping[str, str] | None = None) -> list[str]:
-    """Resolve every `X_FILE` variable into `X`. Returns the names that were set."""
+def apply_file_env(
+    environ: MutableMapping[str, str] | None = None, names: Iterable[str] | None = None
+) -> list[str]:
+    """Resolve `X_FILE` variables into `X`. Returns the names that were set.
+
+    With `names`, only those variables are resolved: an unrelated `*_FILE` variable (such as
+    `SSL_CERT_FILE`) is left alone. Without it, every `*_FILE` variable is (used by the tests).
+    """
     env = os.environ if environ is None else environ
+    allowed = None if names is None else set(names)
     resolved: list[str] = []
     for key in sorted(k for k in env if k.endswith(SUFFIX) and len(k) > len(SUFFIX)):
         name = key[: -len(SUFFIX)]
+        if allowed is not None and name not in allowed:
+            continue
         path = env[key]
         if not path:
             continue
@@ -35,6 +44,8 @@ def apply_file_env(environ: MutableMapping[str, str] | None = None) -> list[str]
             value = value[:-1]
             if value.endswith("\r"):
                 value = value[:-1]
+        if not value:
+            raise FileEnvError(f"{key}: {path} is empty")
         env[name] = value
         resolved.append(name)
     return resolved

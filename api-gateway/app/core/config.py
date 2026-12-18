@@ -116,5 +116,6 @@ class Settings(BaseSettings):
 
 
 # Secrets as files (`NAME_FILE`) are read before the settings, see file_env.py.
-apply_file_env()
+SECRET_FILE_NAMES = ("REDIS_URL",)
+apply_file_env(names=SECRET_FILE_NAMES)
 settings = Settings()

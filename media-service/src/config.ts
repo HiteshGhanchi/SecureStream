@@ -91,11 +91,13 @@ const appSchema = schema.refine(differentPorts, portMessage)
 export type Config = z.infer<typeof schema>
 export type WorkerConfig = z.infer<typeof workerSchema>
 
+export const SECRET_FILE_NAMES = ['DATABASE_URL', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'PLAYBACK_TOKEN_SECRET'] as const
+
 export class ConfigError extends Error {}
 
 function parse<T extends z.ZodType>(target: T, env: Record<string, string | undefined>): z.infer<T> {
   // Treat empty strings as unset, so `FOO=` in an env file means "use the default".
-  const cleaned = Object.fromEntries(Object.entries(applyFileEnv(env)).filter(([, value]) => value !== undefined && value !== ''))
+  const cleaned = Object.fromEntries(Object.entries(applyFileEnv(env, SECRET_FILE_NAMES)).filter(([, value]) => value !== undefined && value !== ''))
   const result = target.safeParse(cleaned)
   if (!result.success) {
     const problems = result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`)
