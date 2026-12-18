@@ -84,7 +84,64 @@ The cross-tenant suites are `media-service/tests/tenancy.int.test.ts` (18 tests)
 
 How to reproduce: `make test`, `make test-tenancy` and `make e2e`, with `make up` running.
 
-## Still to measure
+## Load test of the key endpoints (F13, 2026-12-18)
 
-These will be added once measured, not estimated: test counts per service (F13), latency of key
-endpoints under a small load test (F13), and the number of services (F13).
+What is timed: each key endpoint, through the gateway, with 8 keep-alive connections. Each endpoint
+runs for 20 s after a 3 s warm-up. The table shows two complete runs from the same day.
+
+| Endpoint | Run 1 req/s | Run 1 p50 / p95 / p99 (ms) | Run 2 req/s | Run 2 p50 / p95 / p99 (ms) |
+|---|---|---|---|---|
+| gateway `GET /health` | 4292.8 | 1.8 / 2.0 / 2.6 | 4230.3 | 1.8 / 2.1 / 3.0 |
+| auth `GET /auth/billing/plans` (public) | 604.3 | 9.9 / 25.2 / 68.1 | 605.0 | 9.9 / 25.7 / 71.4 |
+| media `GET /api/media/videos` (list) | 484.6 | 13.0 / 29.2 / 76.8 | 474.6 | 13.2 / 29.4 / 82.2 |
+| media `GET /api/media/usage` | 492.4 | 13.3 / 28.2 / 50.9 | 477.2 | 13.5 / 30.7 / 54.4 |
+| media `GET master.m3u8` (playback token) | 525.3 | 12.7 / 27.4 / 42.0 | 519.4 | 13.0 / 28.4 / 41.1 |
+| media `POST` heartbeat | 542.0 | 11.2 / 27.4 / 69.1 | 531.7 | 11.2 / 27.6 / 75.2 |
+
+Errors: 0 in every endpoint of both runs. Requests per endpoint: the health check made about 85,000 in
+each run, and each of the other five endpoints between 9,491 and 12,101.
+
+Environment: 12th Gen Intel Core i5-12500H (16 logical CPUs), 15 GB RAM, Docker on Linux. The
+production stack (`docker-compose.prod.yml`) ran with the gateway's rate limits raised for the run,
+and the client ran on the same host as the server.
+
+How to reproduce: `make prod-up prod-seed`, then `make loadtest`. To keep the raw numbers, add
+`ARGS="--json loadtest/results/run.json"` (the folder is git-ignored). Options: `ARGS="--duration 30 --concurrency 16"`.
+The script is `loadtest/run.py`, and `scripts/loadtest.sh` raises and restores the gateway's limits.
+
+What to take from it:
+- One laptop talking to itself. The numbers show the cost of each code path (gateway, token check,
+  database, storage), not what a deployment would serve. Capacity needs a load generator on another
+  machine and a server that matches the target.
+- The gateway health check is the fastest (about 4,250 req/s at 1.8 ms p50). The five calls that go
+  through auth or media-service land between about 475 and 605 req/s, with p50 between 9.9 and 13.5 ms.
+
+## Test counts (F13, 2026-12-18)
+
+| Suite | Result |
+|---|---|
+| auth (pytest) | 182 unit + 146 integration = 328 |
+| api-gateway (pytest, Redis tests included) | 156 |
+| media-service (vitest) | 64 unit + 116 integration = 180 |
+| video-processor (vitest) | 71 |
+| frontend (vitest) | 41 unit |
+| **Total** | **776** |
+
+The Playwright journeys were not run in this pass.
+
+How to reproduce: `make up`, then `make test-unit` (auth unit, gateway, media-service unit,
+video-processor, frontend) and `make test-integration` (auth and media-service integration). The gateway's
+Redis tests skip when Redis is not reachable on `localhost:6379`, so start the stack first, or the gateway
+count is lower.
+
+## Number of services (F13, 2026-12-18)
+
+`docker-compose.prod.yml` defines 22 services, counted as the top-level keys under `services:` by reading
+the file. Five of them run application images built from this repository: auth, api-gateway, media-service,
+video-processor and frontend. The other 17 are media-worker (the media-service image in a second process),
+the two databases, Redis, Kafka and its init job, object storage and its init job, Keycloak and Mailpit (the
+stand-ins), the migration jobs (auth-migrate, media-migrate), the demo bootstrap, billing-reconcile, Caddy,
+Prometheus and Grafana.
+
+How to reproduce: `docker compose -f docker-compose.prod.yml --profile demo --profile edge --profile observability config --services | wc -l`
+should print 22. The profile flags are needed because some services are opt-in.
