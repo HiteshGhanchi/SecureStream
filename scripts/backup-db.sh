@@ -18,9 +18,9 @@ stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 final="$BACKUP_DIR/$stamp"
 # Written under a hidden name and renamed at the end, so a failed run never leaves a folder that
 # looks like a backup (and never counts towards retention).
-tmp="$BACKUP_DIR/.tmp-$stamp"
+mkdir -p "$BACKUP_DIR"
+tmp="$(mktemp -d "$BACKUP_DIR/.tmp-XXXXXX")"
 out="$tmp"
-mkdir -p "$out"
 chmod 700 "$BACKUP_DIR" "$out"
 trap 'rm -rf -- "$tmp"' EXIT
 
@@ -42,6 +42,7 @@ for name in auth media; do
 done
 
 (cd "$out" && sha256sum auth.dump media.dump > SHA256SUMS)
+[[ ! -e "$final" ]] || { echo "$final already exists (another backup in the same second); try again"; exit 1; }
 mv -- "$out" "$final"
 out="$final"
 echo "backup written to $out"
