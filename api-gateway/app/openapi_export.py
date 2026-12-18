@@ -11,10 +11,14 @@ import json
 import sys
 from typing import Any
 
-from app.core.config import settings
+from app.core.config import Settings
 from app.main import app
 
 METHODS = ["get", "post", "put", "patch", "delete"]
+# The defaults of the settings class, not the running configuration: the document must not change with
+# the environment or a local .env file it is generated in.
+DEFAULTS = {name: field.default for name, field in Settings.model_fields.items()}
+ROUTE_PREFIXES = ["/api/media", "/auth"]  # Settings.routes(), longest first
 ERROR_BODY = {"$ref": "#/components/schemas/GatewayError"}
 
 
@@ -29,13 +33,14 @@ def _error(description: str, headers: dict[str, Any] | None = None) -> dict[str,
 
 
 def _proxy_operation() -> dict[str, Any]:
-    routes = ", ".join(f"`{prefix}`" for prefix, _ in settings.routes())
-    public = ", ".join(f"`{p}`" for p in settings.public_paths)
-    prefixes = ", ".join(f"`{p}`" for p in settings.public_path_prefixes)
-    webhooks = ", ".join(f"`{p}`" for p in settings.webhook_paths)
+    routes = ", ".join(f"`{prefix}`" for prefix in ROUTE_PREFIXES)
+    public = ", ".join(f"`{p}`" for p in DEFAULTS["public_paths"])
+    prefixes = ", ".join(f"`{p}`" for p in DEFAULTS["public_path_prefixes"])
+    webhooks = ", ".join(f"`{p}`" for p in DEFAULTS["webhook_paths"])
     return {
         "tags": ["proxy"],
         "summary": "Any other path is forwarded to the service that owns its prefix",
+        "x-note": "One `/{path}` entry stands for every path below the prefixes.",
         "description": (
             f"Paths starting with {routes} are forwarded to auth and media-service (see their documents "
             "for the operations). Any other path answers 404.\n\n"
@@ -66,13 +71,20 @@ def _proxy_operation() -> dict[str, Any]:
             "default": {
                 "description": "The upstream service's response, relayed as it is (status, headers and body)."
             },
-            "400": _error("Invalid path (dot segments) or a body that does not match its Content-Length."),
+            "400": _error(
+                "Invalid path (dot segments), an invalid or conflicting Content-Length and "
+                "Transfer-Encoding, or a body that does not match its Content-Length."
+            ),
             "401": _error(
                 "Missing, invalid or expired access token.",
                 {"WWW-Authenticate": {"schema": {"type": "string"}}},
             ),
             "404": _error("No service owns this prefix."),
+            "411": _error("A chunked request body without a Content-Length."),
             "413": _error("The body is larger than the gateway accepts."),
+            "414": _error("The URL is too long."),
+            "415": _error("Compressed request bodies are not accepted."),
+            "431": _error("The request headers are too large."),
             "429": _error(
                 "Rate limited.",
                 {"Retry-After": {"schema": {"type": "integer"}, "description": "Seconds to wait."}},

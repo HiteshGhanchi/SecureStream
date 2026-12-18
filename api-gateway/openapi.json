@@ -61,6 +61,7 @@
           "proxy"
         ],
         "summary": "Any other path is forwarded to the service that owns its prefix",
+        "x-note": "One `/{path}` entry stands for every path below the prefixes.",
         "description": "Paths starting with `/api/media`, `/auth` are forwarded to auth and media-service (see their documents for the operations). Any other path answers 404.\n\nEvery other request needs a valid access token (`Authorization: Bearer`, RS256, checked against auth's JWKS). Without one the answer is 401. Open paths: `/auth/login-init`, `/auth/callback`, `/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `/auth/.well-known/jwks.json`, `/auth/signup`, `/auth/magic-link/consume`, `/auth/billing/plans`, `/auth/billing/webhooks/paddle`; and everything below `/api/media/share/`, `/api/media/playback/`, which carry their own tokens. The webhook path (`/auth/billing/webhooks/paddle`) takes the provider's signature instead.\n\nIdentity headers a client sends (`X-User-*`, `X-Company-*`, `X-Auth-*`, `X-Tenant-*`) are dropped; the services verify the forwarded access token themselves. Every response carries `X-Request-Id`; send one to choose it. Rate limits are per user and per company (sized by the token's plan), per address for open paths, and per address for playback and webhooks. Over a limit the answer is 429 with `Retry-After`. Oversized headers, URLs and bodies are refused with 431, 414 and 413 before they are forwarded.",
         "security": [
           {
@@ -92,7 +93,7 @@
             "description": "The upstream service's response, relayed as it is (status, headers and body)."
           },
           "400": {
-            "description": "Invalid path (dot segments) or a body that does not match its Content-Length.",
+            "description": "Invalid path (dot segments), an invalid or conflicting Content-Length and Transfer-Encoding, or a body that does not match its Content-Length.",
             "content": {
               "application/json": {
                 "schema": {
@@ -128,8 +129,48 @@
               }
             }
           },
+          "411": {
+            "description": "A chunked request body without a Content-Length.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
           "413": {
             "description": "The body is larger than the gateway accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "414": {
+            "description": "The URL is too long.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Compressed request bodies are not accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "431": {
+            "description": "The request headers are too large.",
             "content": {
               "application/json": {
                 "schema": {
@@ -193,6 +234,7 @@
           "proxy"
         ],
         "summary": "Any other path is forwarded to the service that owns its prefix",
+        "x-note": "One `/{path}` entry stands for every path below the prefixes.",
         "description": "Paths starting with `/api/media`, `/auth` are forwarded to auth and media-service (see their documents for the operations). Any other path answers 404.\n\nEvery other request needs a valid access token (`Authorization: Bearer`, RS256, checked against auth's JWKS). Without one the answer is 401. Open paths: `/auth/login-init`, `/auth/callback`, `/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `/auth/.well-known/jwks.json`, `/auth/signup`, `/auth/magic-link/consume`, `/auth/billing/plans`, `/auth/billing/webhooks/paddle`; and everything below `/api/media/share/`, `/api/media/playback/`, which carry their own tokens. The webhook path (`/auth/billing/webhooks/paddle`) takes the provider's signature instead.\n\nIdentity headers a client sends (`X-User-*`, `X-Company-*`, `X-Auth-*`, `X-Tenant-*`) are dropped; the services verify the forwarded access token themselves. Every response carries `X-Request-Id`; send one to choose it. Rate limits are per user and per company (sized by the token's plan), per address for open paths, and per address for playback and webhooks. Over a limit the answer is 429 with `Retry-After`. Oversized headers, URLs and bodies are refused with 431, 414 and 413 before they are forwarded.",
         "security": [
           {
@@ -224,7 +266,7 @@
             "description": "The upstream service's response, relayed as it is (status, headers and body)."
           },
           "400": {
-            "description": "Invalid path (dot segments) or a body that does not match its Content-Length.",
+            "description": "Invalid path (dot segments), an invalid or conflicting Content-Length and Transfer-Encoding, or a body that does not match its Content-Length.",
             "content": {
               "application/json": {
                 "schema": {
@@ -260,8 +302,48 @@
               }
             }
           },
+          "411": {
+            "description": "A chunked request body without a Content-Length.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
           "413": {
             "description": "The body is larger than the gateway accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "414": {
+            "description": "The URL is too long.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Compressed request bodies are not accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "431": {
+            "description": "The request headers are too large.",
             "content": {
               "application/json": {
                 "schema": {
@@ -325,6 +407,7 @@
           "proxy"
         ],
         "summary": "Any other path is forwarded to the service that owns its prefix",
+        "x-note": "One `/{path}` entry stands for every path below the prefixes.",
         "description": "Paths starting with `/api/media`, `/auth` are forwarded to auth and media-service (see their documents for the operations). Any other path answers 404.\n\nEvery other request needs a valid access token (`Authorization: Bearer`, RS256, checked against auth's JWKS). Without one the answer is 401. Open paths: `/auth/login-init`, `/auth/callback`, `/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `/auth/.well-known/jwks.json`, `/auth/signup`, `/auth/magic-link/consume`, `/auth/billing/plans`, `/auth/billing/webhooks/paddle`; and everything below `/api/media/share/`, `/api/media/playback/`, which carry their own tokens. The webhook path (`/auth/billing/webhooks/paddle`) takes the provider's signature instead.\n\nIdentity headers a client sends (`X-User-*`, `X-Company-*`, `X-Auth-*`, `X-Tenant-*`) are dropped; the services verify the forwarded access token themselves. Every response carries `X-Request-Id`; send one to choose it. Rate limits are per user and per company (sized by the token's plan), per address for open paths, and per address for playback and webhooks. Over a limit the answer is 429 with `Retry-After`. Oversized headers, URLs and bodies are refused with 431, 414 and 413 before they are forwarded.",
         "security": [
           {
@@ -356,7 +439,7 @@
             "description": "The upstream service's response, relayed as it is (status, headers and body)."
           },
           "400": {
-            "description": "Invalid path (dot segments) or a body that does not match its Content-Length.",
+            "description": "Invalid path (dot segments), an invalid or conflicting Content-Length and Transfer-Encoding, or a body that does not match its Content-Length.",
             "content": {
               "application/json": {
                 "schema": {
@@ -392,8 +475,48 @@
               }
             }
           },
+          "411": {
+            "description": "A chunked request body without a Content-Length.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
           "413": {
             "description": "The body is larger than the gateway accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "414": {
+            "description": "The URL is too long.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Compressed request bodies are not accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "431": {
+            "description": "The request headers are too large.",
             "content": {
               "application/json": {
                 "schema": {
@@ -457,6 +580,7 @@
           "proxy"
         ],
         "summary": "Any other path is forwarded to the service that owns its prefix",
+        "x-note": "One `/{path}` entry stands for every path below the prefixes.",
         "description": "Paths starting with `/api/media`, `/auth` are forwarded to auth and media-service (see their documents for the operations). Any other path answers 404.\n\nEvery other request needs a valid access token (`Authorization: Bearer`, RS256, checked against auth's JWKS). Without one the answer is 401. Open paths: `/auth/login-init`, `/auth/callback`, `/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `/auth/.well-known/jwks.json`, `/auth/signup`, `/auth/magic-link/consume`, `/auth/billing/plans`, `/auth/billing/webhooks/paddle`; and everything below `/api/media/share/`, `/api/media/playback/`, which carry their own tokens. The webhook path (`/auth/billing/webhooks/paddle`) takes the provider's signature instead.\n\nIdentity headers a client sends (`X-User-*`, `X-Company-*`, `X-Auth-*`, `X-Tenant-*`) are dropped; the services verify the forwarded access token themselves. Every response carries `X-Request-Id`; send one to choose it. Rate limits are per user and per company (sized by the token's plan), per address for open paths, and per address for playback and webhooks. Over a limit the answer is 429 with `Retry-After`. Oversized headers, URLs and bodies are refused with 431, 414 and 413 before they are forwarded.",
         "security": [
           {
@@ -488,7 +612,7 @@
             "description": "The upstream service's response, relayed as it is (status, headers and body)."
           },
           "400": {
-            "description": "Invalid path (dot segments) or a body that does not match its Content-Length.",
+            "description": "Invalid path (dot segments), an invalid or conflicting Content-Length and Transfer-Encoding, or a body that does not match its Content-Length.",
             "content": {
               "application/json": {
                 "schema": {
@@ -524,8 +648,48 @@
               }
             }
           },
+          "411": {
+            "description": "A chunked request body without a Content-Length.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
           "413": {
             "description": "The body is larger than the gateway accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "414": {
+            "description": "The URL is too long.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Compressed request bodies are not accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "431": {
+            "description": "The request headers are too large.",
             "content": {
               "application/json": {
                 "schema": {
@@ -589,6 +753,7 @@
           "proxy"
         ],
         "summary": "Any other path is forwarded to the service that owns its prefix",
+        "x-note": "One `/{path}` entry stands for every path below the prefixes.",
         "description": "Paths starting with `/api/media`, `/auth` are forwarded to auth and media-service (see their documents for the operations). Any other path answers 404.\n\nEvery other request needs a valid access token (`Authorization: Bearer`, RS256, checked against auth's JWKS). Without one the answer is 401. Open paths: `/auth/login-init`, `/auth/callback`, `/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `/auth/.well-known/jwks.json`, `/auth/signup`, `/auth/magic-link/consume`, `/auth/billing/plans`, `/auth/billing/webhooks/paddle`; and everything below `/api/media/share/`, `/api/media/playback/`, which carry their own tokens. The webhook path (`/auth/billing/webhooks/paddle`) takes the provider's signature instead.\n\nIdentity headers a client sends (`X-User-*`, `X-Company-*`, `X-Auth-*`, `X-Tenant-*`) are dropped; the services verify the forwarded access token themselves. Every response carries `X-Request-Id`; send one to choose it. Rate limits are per user and per company (sized by the token's plan), per address for open paths, and per address for playback and webhooks. Over a limit the answer is 429 with `Retry-After`. Oversized headers, URLs and bodies are refused with 431, 414 and 413 before they are forwarded.",
         "security": [
           {
@@ -620,7 +785,7 @@
             "description": "The upstream service's response, relayed as it is (status, headers and body)."
           },
           "400": {
-            "description": "Invalid path (dot segments) or a body that does not match its Content-Length.",
+            "description": "Invalid path (dot segments), an invalid or conflicting Content-Length and Transfer-Encoding, or a body that does not match its Content-Length.",
             "content": {
               "application/json": {
                 "schema": {
@@ -656,8 +821,48 @@
               }
             }
           },
+          "411": {
+            "description": "A chunked request body without a Content-Length.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
           "413": {
             "description": "The body is larger than the gateway accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "414": {
+            "description": "The URL is too long.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Compressed request bodies are not accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "431": {
+            "description": "The request headers are too large.",
             "content": {
               "application/json": {
                 "schema": {
