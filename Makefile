@@ -15,7 +15,7 @@ MEDIA_TEST_DB := postgresql://postgres:postgres@localhost:$(MEDIA_DB_PORT)/media
 
 .DEFAULT_GOAL := help
 .PHONY: help setup up down reset logs ps test test-unit test-integration e2e lint fmt hooks obs-up obs-check trace scan test-tenancy \
-	prod-secrets prod-config-check prod-up prod-down prod-reset prod-ps prod-logs prod-obs-up backup prod-backup restore prod-restore billing-reconcile prod-edge-up openapi demo-seed prod-seed
+	prod-secrets prod-config-check prod-up prod-down prod-reset prod-ps prod-logs prod-obs-up backup prod-backup restore prod-restore billing-reconcile prod-edge-up openapi demo-seed prod-seed loadtest
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -150,6 +150,9 @@ demo-seed: ## Upload sample videos for the two demo companies through the API (n
 prod-seed: ## Create the two demo companies in the production stack and fill them with sample videos (needs `make prod-up`)
 	$(COMPOSE_PROD) --profile demo run --rm auth-demo-bootstrap
 	python3 scripts/seed-demo.py
+
+loadtest: ## Latency and throughput of the key endpoints through the gateway (needs `make prod-up prod-seed`; options: ARGS="--duration 30")
+	scripts/loadtest.sh $(ARGS)
 
 openapi: ## Regenerate the three OpenAPI documents (a test in each service fails when one is stale)
 	# Placeholder settings so the app can be imported; nothing of them reaches the document.
