@@ -7,8 +7,8 @@ and correct, not as a tested runbook.
 This describes the production stack (`docker-compose.prod.yml`) behind the Caddy edge
 (`make prod-edge-up`) on a single VM. It is for a demo. Do not put customer data on it.
 
-The prod compose file and `make prod-edge-up` exist only on branch `code-review-left`, which is
-not pushed yet. Push it, or copy the repo to the VM (see section 2).
+The prod compose file and `make prod-edge-up` are on branch `main`. Push it, or copy the repo to
+the VM (see section 2).
 
 ## 1. Sizing
 

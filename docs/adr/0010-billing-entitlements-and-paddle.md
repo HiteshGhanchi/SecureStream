@@ -133,8 +133,9 @@ of record (ADR 0006).
   behaviour before F10. This fallback is removed in F12.
 - Minutes are a soft cap. A double checkout can create two live subscriptions. Reusing an open
   checkout and the warning on the billing page reduce that risk; they do not remove it.
-- There is no reconciliation job yet. Paddle recommends one, because a missed webhook leaves local
-  state wrong until someone fixes it. It is planned for F13, and it must exist before live payments.
+- The reconciliation job was added in F13 ([ADR 0014](0014-billing-reconciliation.md)). Paddle
+  recommends one, because a missed webhook leaves local state wrong until someone fixes it. It was
+  planned for F13, and it must exist before live payments.
 - Webhook processing is database work inside the request, well within Paddle's 5-second limit.
 - Webhook events are stored with their payloads, and there is no retention job yet.
 - Not built in F10: an IP allowlist for webhooks, and a command-line tool to replay simulated

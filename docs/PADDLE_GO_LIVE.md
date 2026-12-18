@@ -52,7 +52,9 @@ API keys, client-side tokens and notification destinations, so each one is creat
     https://www.paddle.com/help/manage/get-paid/how-do-i-set-up-my-payout-settings and
     https://developer.paddle.com/build/retain
 11. **Test a real live payment, refund it, then open to customers.** The reconciliation job and
-    alerting on failed notifications must exist before this step (section 2).
+    alerting on failed notifications must exist before this step (section 2). The reconciliation job
+    exists now ([ADR 0014](adr/0014-billing-reconciliation.md), `make billing-reconcile`); run it
+    against the Paddle account before this step.
 
 ## 2. Repository changes needed for live mode
 
@@ -67,7 +69,7 @@ Nothing below is done yet. Each item is a code change, so it needs its own revie
 - **Widen the frontend checkout type** (`frontend/src/lib/types.ts`). `CheckoutConfig.environment`
   is typed as `'sandbox'` only. `loadPaddle` in `frontend/src/lib/billing.ts` already maps any
   other value to Paddle's production environment.
-- **Reconciliation job** (planned for F13, ADR 0010). Paddle recommends a job that compares
+- **Reconciliation job** (built in F13, [ADR 0014](adr/0014-billing-reconciliation.md); `make billing-reconcile`). Paddle recommends a job that compares
   subscriptions with the Paddle API and repairs drift. Without it, a missed webhook leaves the
   company on the wrong plan until someone fixes it by hand.
 - **Failed-notification alerts** (planned for F11). Watch for webhooks that answer with an error

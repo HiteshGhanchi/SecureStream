@@ -200,7 +200,7 @@ Accepted for the local round, with the round that removes each one.
 - **Processor limits.** The temp volume has no disk quota.
 - **Gateway concurrency.** Uvicorn runs one worker without `--limit-concurrency`. **F13.**
 - **Auth entrypoint.** The dev image still runs the seed and `--reload` on start. **F13:** a prod profile, with migrations split out and no seed.
-- **Paddle reconciliation.** There is no job that compares local billing state with Paddle's API. **F13** (F10 deferred it).
+- **Paddle reconciliation.** Done in **F13**: a job compares local billing state with Paddle's API and repairs drift ([ADR 0014](adr/0014-billing-reconciliation.md)). It has never run against a real Paddle sandbox. (F10 deferred it.)
 - **Deploy-round items:** load balancer header and body timeouts, egress policy, IAM for storage, KMS for the KEKs, and TLS.
 
 ## 8. Out of scope
