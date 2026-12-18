@@ -44,7 +44,8 @@ if [[ ! -e "$DIR/jwt_signing_key" ]]; then
   echo "created $DIR/jwt_signing_key"
 fi
 put secrets_keks "{\"prod-1\": \"$(hex)\"}"
-put paddle_webhook_secret "$(hex)"
+put paddle_webhook_secret "$(hex)"  # replace with the notification destination's secret for real Paddle
+put paddle_api_key "not-configured"   # replace with the sandbox API key to use BILLING_PROVIDER=paddle
 put playback_token_secret "$(hex)"
 
 put s3_media_access_key "media-$(hex 8)"

@@ -12,7 +12,11 @@
 #
 # Keycloak (`start-dev`) and Mailpit stay as stand-ins for a tenant's identity provider and an SMTP
 # relay. They are not part of a real deployment. Billing runs simulated (BILLING_PROVIDER=fake)
-# unless Paddle sandbox credentials are configured.
+# unless BILLING_PROVIDER=paddle with Paddle sandbox credentials (docs/RUNBOOK.md): put the sandbox API
+# key in .secrets/prod/paddle_api_key and the notification destination's secret in
+# .secrets/prod/paddle_webhook_secret, and set PADDLE_CLIENT_TOKEN, PADDLE_PRODUCT_IDS and PADDLE_PRICE_IDS.
+# The simulated provider lets any company admin finish a checkout without paying: never expose this
+# stack to others while it is on.
 #
 # Third-party services that need no change are reused from docker-compose.yml with `extends`, so
 # their image pins live in one place; scripts/prod-config-check.sh fails if the files drift apart.
@@ -154,6 +158,10 @@ services:
       SECRETS_KEKS_FILE: /run/secrets/secrets_keks
       SECRETS_ACTIVE_KEK: prod-1
       PADDLE_WEBHOOK_SECRET_FILE: /run/secrets/paddle_webhook_secret
+      # Used only with BILLING_PROVIDER=paddle. The API key is a secret file (placeholder until you
+      # overwrite .secrets/prod/paddle_api_key); the client token is public by design.
+      PADDLE_API_KEY_FILE: /run/secrets/paddle_api_key
+      PADDLE_CLIENT_TOKEN: ${PADDLE_CLIENT_TOKEN:-}
       LOGIN_SUCCESS_REDIRECT_URL: ${FRONTEND_URL:-http://localhost:5173}/
       LOGIN_ERROR_REDIRECT_URL: ${FRONTEND_URL:-http://localhost:5173}/login
       PUBLIC_APP_URL: ${FRONTEND_URL:-http://localhost:5173}
@@ -175,6 +183,7 @@ services:
       - jwt_signing_key
       - secrets_keks
       - paddle_webhook_secret
+      - paddle_api_key
     depends_on:
       auth-postgres:
         condition: service_healthy
@@ -452,6 +461,7 @@ secrets:
   jwt_signing_key: { file: .secrets/prod/jwt_signing_key }
   secrets_keks: { file: .secrets/prod/secrets_keks }
   paddle_webhook_secret: { file: .secrets/prod/paddle_webhook_secret }
+  paddle_api_key: { file: .secrets/prod/paddle_api_key }
   playback_token_secret: { file: .secrets/prod/playback_token_secret }
   s3_media_access_key: { file: .secrets/prod/s3_media_access_key }
   s3_media_secret_key: { file: .secrets/prod/s3_media_secret_key }
