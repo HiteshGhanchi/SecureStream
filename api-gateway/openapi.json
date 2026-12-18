@@ -1,0 +1,753 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SecureStream API Gateway",
+    "version": "0.1.0",
+    "description": "The single public entry point: verifies access tokens, rate limits, adds request ids and routes by path prefix to auth and media-service."
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Liveness",
+        "description": "Liveness: the process is up and serving requests.",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Health Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Readiness",
+        "description": "Readiness: auth's signing keys are loaded, so tokens can be verified.\n\nRedis is reported but does not make the gateway unready: rate limiting fails open (ADR 0007).",
+        "operationId": "ready_ready_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "503": {
+            "description": "Auth's signing keys are not loaded, so tokens cannot be verified."
+          }
+        }
+      }
+    },
+    "/{path}": {
+      "get": {
+        "tags": [
+          "proxy"
+        ],
+        "summary": "Any other path is forwarded to the service that owns its prefix",
+        "description": "Paths starting with `/api/media`, `/auth` are forwarded to auth and media-service (see their documents for the operations). Any other path answers 404.\n\nEvery other request needs a valid access token (`Authorization: Bearer`, RS256, checked against auth's JWKS). Without one the answer is 401. Open paths: `/auth/login-init`, `/auth/callback`, `/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `/auth/.well-known/jwks.json`, `/auth/signup`, `/auth/magic-link/consume`, `/auth/billing/plans`, `/auth/billing/webhooks/paddle`; and everything below `/api/media/share/`, `/api/media/playback/`, which carry their own tokens. The webhook path (`/auth/billing/webhooks/paddle`) takes the provider's signature instead.\n\nIdentity headers a client sends (`X-User-*`, `X-Company-*`, `X-Auth-*`, `X-Tenant-*`) are dropped; the services verify the forwarded access token themselves. Every response carries `X-Request-Id`; send one to choose it. Rate limits are per user and per company (sized by the token's plan), per address for open paths, and per address for playback and webhooks. Over a limit the answer is 429 with `Retry-After`. Oversized headers, URLs and bodies are refused with 431, 414 and 413 before they are forwarded.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {}
+        ],
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The rest of the path, including the service prefix."
+          },
+          {
+            "name": "X-Request-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "The upstream service's response, relayed as it is (status, headers and body)."
+          },
+          "400": {
+            "description": "Invalid path (dot segments) or a body that does not match its Content-Length.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No service owns this prefix.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than the gateway accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait."
+              }
+            }
+          },
+          "502": {
+            "description": "The upstream service could not be reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The gateway is busy, or token verification is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The upstream service timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "proxy"
+        ],
+        "summary": "Any other path is forwarded to the service that owns its prefix",
+        "description": "Paths starting with `/api/media`, `/auth` are forwarded to auth and media-service (see their documents for the operations). Any other path answers 404.\n\nEvery other request needs a valid access token (`Authorization: Bearer`, RS256, checked against auth's JWKS). Without one the answer is 401. Open paths: `/auth/login-init`, `/auth/callback`, `/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `/auth/.well-known/jwks.json`, `/auth/signup`, `/auth/magic-link/consume`, `/auth/billing/plans`, `/auth/billing/webhooks/paddle`; and everything below `/api/media/share/`, `/api/media/playback/`, which carry their own tokens. The webhook path (`/auth/billing/webhooks/paddle`) takes the provider's signature instead.\n\nIdentity headers a client sends (`X-User-*`, `X-Company-*`, `X-Auth-*`, `X-Tenant-*`) are dropped; the services verify the forwarded access token themselves. Every response carries `X-Request-Id`; send one to choose it. Rate limits are per user and per company (sized by the token's plan), per address for open paths, and per address for playback and webhooks. Over a limit the answer is 429 with `Retry-After`. Oversized headers, URLs and bodies are refused with 431, 414 and 413 before they are forwarded.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {}
+        ],
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The rest of the path, including the service prefix."
+          },
+          {
+            "name": "X-Request-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "The upstream service's response, relayed as it is (status, headers and body)."
+          },
+          "400": {
+            "description": "Invalid path (dot segments) or a body that does not match its Content-Length.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No service owns this prefix.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than the gateway accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait."
+              }
+            }
+          },
+          "502": {
+            "description": "The upstream service could not be reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The gateway is busy, or token verification is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The upstream service timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "proxy"
+        ],
+        "summary": "Any other path is forwarded to the service that owns its prefix",
+        "description": "Paths starting with `/api/media`, `/auth` are forwarded to auth and media-service (see their documents for the operations). Any other path answers 404.\n\nEvery other request needs a valid access token (`Authorization: Bearer`, RS256, checked against auth's JWKS). Without one the answer is 401. Open paths: `/auth/login-init`, `/auth/callback`, `/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `/auth/.well-known/jwks.json`, `/auth/signup`, `/auth/magic-link/consume`, `/auth/billing/plans`, `/auth/billing/webhooks/paddle`; and everything below `/api/media/share/`, `/api/media/playback/`, which carry their own tokens. The webhook path (`/auth/billing/webhooks/paddle`) takes the provider's signature instead.\n\nIdentity headers a client sends (`X-User-*`, `X-Company-*`, `X-Auth-*`, `X-Tenant-*`) are dropped; the services verify the forwarded access token themselves. Every response carries `X-Request-Id`; send one to choose it. Rate limits are per user and per company (sized by the token's plan), per address for open paths, and per address for playback and webhooks. Over a limit the answer is 429 with `Retry-After`. Oversized headers, URLs and bodies are refused with 431, 414 and 413 before they are forwarded.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {}
+        ],
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The rest of the path, including the service prefix."
+          },
+          {
+            "name": "X-Request-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "The upstream service's response, relayed as it is (status, headers and body)."
+          },
+          "400": {
+            "description": "Invalid path (dot segments) or a body that does not match its Content-Length.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No service owns this prefix.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than the gateway accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait."
+              }
+            }
+          },
+          "502": {
+            "description": "The upstream service could not be reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The gateway is busy, or token verification is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The upstream service timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "proxy"
+        ],
+        "summary": "Any other path is forwarded to the service that owns its prefix",
+        "description": "Paths starting with `/api/media`, `/auth` are forwarded to auth and media-service (see their documents for the operations). Any other path answers 404.\n\nEvery other request needs a valid access token (`Authorization: Bearer`, RS256, checked against auth's JWKS). Without one the answer is 401. Open paths: `/auth/login-init`, `/auth/callback`, `/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `/auth/.well-known/jwks.json`, `/auth/signup`, `/auth/magic-link/consume`, `/auth/billing/plans`, `/auth/billing/webhooks/paddle`; and everything below `/api/media/share/`, `/api/media/playback/`, which carry their own tokens. The webhook path (`/auth/billing/webhooks/paddle`) takes the provider's signature instead.\n\nIdentity headers a client sends (`X-User-*`, `X-Company-*`, `X-Auth-*`, `X-Tenant-*`) are dropped; the services verify the forwarded access token themselves. Every response carries `X-Request-Id`; send one to choose it. Rate limits are per user and per company (sized by the token's plan), per address for open paths, and per address for playback and webhooks. Over a limit the answer is 429 with `Retry-After`. Oversized headers, URLs and bodies are refused with 431, 414 and 413 before they are forwarded.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {}
+        ],
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The rest of the path, including the service prefix."
+          },
+          {
+            "name": "X-Request-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "The upstream service's response, relayed as it is (status, headers and body)."
+          },
+          "400": {
+            "description": "Invalid path (dot segments) or a body that does not match its Content-Length.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No service owns this prefix.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than the gateway accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait."
+              }
+            }
+          },
+          "502": {
+            "description": "The upstream service could not be reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The gateway is busy, or token verification is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The upstream service timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "proxy"
+        ],
+        "summary": "Any other path is forwarded to the service that owns its prefix",
+        "description": "Paths starting with `/api/media`, `/auth` are forwarded to auth and media-service (see their documents for the operations). Any other path answers 404.\n\nEvery other request needs a valid access token (`Authorization: Bearer`, RS256, checked against auth's JWKS). Without one the answer is 401. Open paths: `/auth/login-init`, `/auth/callback`, `/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `/auth/.well-known/jwks.json`, `/auth/signup`, `/auth/magic-link/consume`, `/auth/billing/plans`, `/auth/billing/webhooks/paddle`; and everything below `/api/media/share/`, `/api/media/playback/`, which carry their own tokens. The webhook path (`/auth/billing/webhooks/paddle`) takes the provider's signature instead.\n\nIdentity headers a client sends (`X-User-*`, `X-Company-*`, `X-Auth-*`, `X-Tenant-*`) are dropped; the services verify the forwarded access token themselves. Every response carries `X-Request-Id`; send one to choose it. Rate limits are per user and per company (sized by the token's plan), per address for open paths, and per address for playback and webhooks. Over a limit the answer is 429 with `Retry-After`. Oversized headers, URLs and bodies are refused with 431, 414 and 413 before they are forwarded.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {}
+        ],
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The rest of the path, including the service prefix."
+          },
+          {
+            "name": "X-Request-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "The upstream service's response, relayed as it is (status, headers and body)."
+          },
+          "400": {
+            "description": "Invalid path (dot segments) or a body that does not match its Content-Length.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No service owns this prefix.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than the gateway accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait."
+              }
+            }
+          },
+          "502": {
+            "description": "The upstream service could not be reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The gateway is busy, or token verification is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The upstream service timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8001",
+      "description": "The local stack"
+    }
+  ],
+  "components": {
+    "schemas": {
+      "GatewayError": {
+        "type": "object",
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail",
+          "request_id"
+        ]
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  }
+}

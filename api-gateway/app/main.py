@@ -75,13 +75,18 @@ app.add_middleware(RequestContextMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 
 
-@app.get("/health", include_in_schema=False)
+@app.get("/health", tags=["ops"], summary="Liveness")
 async def health() -> dict[str, str]:
     """Liveness: the process is up and serving requests."""
     return {"status": "ok"}
 
 
-@app.get("/ready", include_in_schema=False)
+@app.get(
+    "/ready",
+    tags=["ops"],
+    summary="Readiness",
+    responses={503: {"description": "Auth's signing keys are not loaded, so tokens cannot be verified."}},
+)
 async def ready() -> JSONResponse:
     """Readiness: auth's signing keys are loaded, so tokens can be verified.
 
