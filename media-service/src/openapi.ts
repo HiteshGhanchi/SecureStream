@@ -10,8 +10,11 @@ import { heartbeatBody } from './playback.js'
 
 type Json = Record<string, unknown>
 
-const input = (schema: z.ZodType): Json =>
-  z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any', target: 'draft-2020-12' }) as Json
+const input = (schema: z.ZodType): Json => {
+  const generated = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any', target: 'draft-2020-12' }) as Json
+  delete generated['$schema'] // the document is OpenAPI 3.1, whose own dialect applies
+  return generated
+}
 
 const ref = (name: string): Json => ({ $ref: `#/components/schemas/${name}` })
 const str = (extra: Json = {}): Json => ({ type: 'string', ...extra })
@@ -26,6 +29,22 @@ const object = (properties: Record<string, Json>, required = Object.keys(propert
 
 const LINK_STATUSES = ['active', 'revoked', 'expired', 'exhausted', 'unavailable']
 const VIDEO_STATUSES = ['pending_upload', 'uploaded', 'processing', 'ready', 'failed']
+
+const shareProperties: Record<string, Json> = {
+    id: str({ format: 'uuid' }),
+    url: str({ description: 'The recipient link (the app address plus /s/<slug>).' }),
+    recipient_email: str({ format: 'email' }),
+    status: str({ enum: LINK_STATUSES }),
+    expires_at: nullable(dateTime()),
+    max_views: nullable({ type: 'integer' }),
+    view_count: { type: 'integer' },
+    last_viewed_at: nullable(dateTime()),
+    revoked_at: nullable(dateTime()),
+    created_at: dateTime(),
+    created_by: object({ id: { type: 'integer' }, display: nullable(str()) }),
+    max_position_seconds: { type: 'integer' },
+    watched_seconds: { type: 'integer' },
+  }
 
 const schemas: Record<string, Json> = {
   Error: object(
@@ -67,23 +86,9 @@ const schemas: Record<string, Json> = {
     }),
   }),
   VideoPage: object({ items: { type: 'array', items: ref('Video') }, next_cursor: nullable(str({ format: 'uuid' })) }),
-  Share: object({
-    id: str({ format: 'uuid' }),
-    url: str({ description: 'The recipient link (the app address plus /s/<slug>).' }),
-    recipient_email: str({ format: 'email' }),
-    status: str({ enum: LINK_STATUSES }),
-    expires_at: nullable(dateTime()),
-    max_views: nullable({ type: 'integer' }),
-    view_count: { type: 'integer' },
-    last_viewed_at: nullable(dateTime()),
-    revoked_at: nullable(dateTime()),
-    created_at: dateTime(),
-    created_by: object({ id: { type: 'integer' }, display: nullable(str()) }),
-    max_position_seconds: { type: 'integer' },
-    watched_seconds: { type: 'integer' },
-  }),
+  Share: object(shareProperties),
   SharesCreated: object({
-    shares: { type: 'array', items: { allOf: [ref('Share'), object({ email_sent: { type: 'boolean' } })] } },
+    shares: { type: 'array', items: object({ ...shareProperties, email_sent: { type: 'boolean' } }) },
   }),
   SharesList: object({ shares: { type: 'array', items: ref('Share') } }),
   Views: object({
@@ -152,6 +157,10 @@ const ERRORS: Record<string, Json> = {
   '400': errorResponse('Invalid request (code invalid_request or invalid_body).'),
   '401': errorResponse('Missing, invalid or expired credential.'),
   '403': errorResponse('The role cannot do this, or a plan limit was reached (code plan_limit_reached).'),
+  '409': errorResponse('Conflict: the upload is missing or does not match what was declared, or the video is not available (codes upload_missing, upload_invalid, video_unavailable).'),
+  '410': errorResponse('The link has expired or reached its view limit (codes link_expired, link_exhausted).'),
+  '413': errorResponse('The file is larger than the upload limit (code too_large; details say the limit and whether the plan or the server sets it).'),
+  '415': errorResponse('This file type is not supported (code unsupported_type; details list the allowed types).'),
   '404': errorResponse('Not found. A resource of another company looks the same as one that does not exist.'),
   '429': errorResponse('Rate limited by the gateway (the gateway answers; see its Retry-After header).'),
 }
@@ -230,7 +239,7 @@ const operations: Operation[] = [
     security: 'bearer',
     body: bodyOf(createUploadBody),
     responses: json('UploadStarted', 'The video row and the storage form.', '201'),
-    errors: ['400', '401', '403'],
+    errors: ['400', '401', '403', '413', '415'],
   },
   {
     method: 'post',
@@ -242,7 +251,7 @@ const operations: Operation[] = [
     security: 'bearer',
     parameters: [idParam],
     responses: json('VideoEnvelope', 'The video.'),
-    errors: ['401', '403', '404'],
+    errors: ['401', '403', '404', '409'],
   },
   {
     method: 'get',
@@ -273,7 +282,7 @@ const operations: Operation[] = [
     description: 'The uploader, or an owner or admin.',
     security: 'bearer',
     parameters: [idParam],
-    body: bodyOf(updateBody),
+    body: { required: true, content: { 'application/json': { schema: { ...input(updateBody), minProperties: 1 } } } },
     responses: json('VideoEnvelope', 'The updated video.'),
     errors: ['400', '401', '403', '404'],
   },
@@ -375,7 +384,7 @@ const operations: Operation[] = [
     security: 'none',
     parameters: [slugParam],
     responses: json('CodeSent', 'The code was sent.', '202'),
-    errors: ['404', '429'],
+    errors: ['403', '404', '409', '410', '429'],
   },
   {
     method: 'post',
@@ -398,7 +407,7 @@ const operations: Operation[] = [
     security: 'none',
     parameters: [slugParam, { name: 'Authorization', in: 'header', required: true, schema: str(), description: 'Bearer <viewer_token>' }],
     responses: json('PlaybackStarted', 'The session.', '201'),
-    errors: ['401', '404'],
+    errors: ['401', '403', '404', '409', '410'],
   },
   {
     method: 'get',

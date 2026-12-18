@@ -79,7 +79,6 @@
           "content": {
             "application/json": {
               "schema": {
-                "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "type": "object",
                 "properties": {
                   "filename": {
@@ -134,6 +133,12 @@
           },
           "403": {
             "$ref": "#/components/responses/Error403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           }
         },
         "security": [
@@ -181,6 +186,9 @@
           },
           "404": {
             "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
           }
         },
         "security": [
@@ -343,7 +351,6 @@
           "content": {
             "application/json": {
               "schema": {
-                "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "type": "object",
                 "properties": {
                   "title": {
@@ -356,7 +363,8 @@
                     "maxLength": 5000
                   }
                 },
-                "additionalProperties": false
+                "additionalProperties": false,
+                "minProperties": 1
               }
             }
           }
@@ -501,7 +509,6 @@
           "content": {
             "application/json": {
               "schema": {
-                "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "type": "object",
                 "properties": {
                   "emails": {
@@ -808,8 +815,17 @@
               }
             }
           },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
           "404": {
             "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error410"
           },
           "429": {
             "$ref": "#/components/responses/Error429"
@@ -843,7 +859,6 @@
           "content": {
             "application/json": {
               "schema": {
-                "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "type": "object",
                 "properties": {
                   "code": {
@@ -926,8 +941,17 @@
           "401": {
             "$ref": "#/components/responses/Error401"
           },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
           "404": {
             "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error410"
           }
         },
         "security": []
@@ -1047,7 +1071,6 @@
           "content": {
             "application/json": {
               "schema": {
-                "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "type": "object",
                 "properties": {
                   "position_seconds": {
@@ -1124,6 +1147,46 @@
       },
       "Error404": {
         "description": "Not found. A resource of another company looks the same as one that does not exist.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error409": {
+        "description": "Conflict: the upload is missing or does not match what was declared, or the video is not available (codes upload_missing, upload_invalid, video_unavailable).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error410": {
+        "description": "The link has expired or reached its view limit (codes link_expired, link_exhausted).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error413": {
+        "description": "The file is larger than the upload limit (code too_large; details say the limit and whether the plan or the server sets it).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error415": {
+        "description": "This file type is not supported (code unsupported_type; details list the allowed types).",
         "content": {
           "application/json": {
             "schema": {
@@ -1552,23 +1615,130 @@
           "shares": {
             "type": "array",
             "items": {
-              "allOf": [
-                {
-                  "$ref": "#/components/schemas/Share"
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
                 },
-                {
+                "url": {
+                  "type": "string",
+                  "description": "The recipient link (the app address plus /s/<slug>)."
+                },
+                "recipient_email": {
+                  "type": "string",
+                  "format": "email"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "active",
+                    "revoked",
+                    "expired",
+                    "exhausted",
+                    "unavailable"
+                  ]
+                },
+                "expires_at": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "max_views": {
+                  "oneOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "view_count": {
+                  "type": "integer"
+                },
+                "last_viewed_at": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "revoked_at": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "created_by": {
                   "type": "object",
                   "properties": {
-                    "email_sent": {
-                      "type": "boolean"
+                    "id": {
+                      "type": "integer"
+                    },
+                    "display": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
-                    "email_sent"
+                    "id",
+                    "display"
                   ],
                   "additionalProperties": false
+                },
+                "max_position_seconds": {
+                  "type": "integer"
+                },
+                "watched_seconds": {
+                  "type": "integer"
+                },
+                "email_sent": {
+                  "type": "boolean"
                 }
-              ]
+              },
+              "required": [
+                "id",
+                "url",
+                "recipient_email",
+                "status",
+                "expires_at",
+                "max_views",
+                "view_count",
+                "last_viewed_at",
+                "revoked_at",
+                "created_at",
+                "created_by",
+                "max_position_seconds",
+                "watched_seconds",
+                "email_sent"
+              ],
+              "additionalProperties": false
             }
           }
         },
