@@ -382,10 +382,9 @@ gateway with Company B's token. Test totals after F12: auth 298, gateway 141, me
 116 (18 of them cross-tenant), video-processor 64, and e2e 3 of 3 against the hardened stack.
 
 Follow-ups, with dates:
-- cross-spawn in media-service (7.0.6, dev only) to a fixed 7.1.x on or after 2026-12-12. Its
-  exception expires 2026-12-19 and fails the security workflow then.
+- cross-spawn in media-service: done on 2026-12-18 (7.1.2), its exceptions are gone.
 - Trivy 0.77.0 (released 2026-12-01) on or after 2026-12-15.
-- The 18 node-tar exceptions expire 2027-03-01, or sooner if `@confluentinc/kafka-javascript` allows tar 8.
+- The 20 node-tar exceptions (two more were added on 2026-12-18, GHSA-343g-5v7x-x325 and GHSA-5qxq-cgm8-6j7r) expire 2027-03-01, or sooner if `@confluentinc/kafka-javascript` allows tar 8.
 - Grafana to 13.3.2, and Prometheus to its next patch release, on or after 2026-12-08 (ADR 0011).
 
 Deferred, not F12: HSTS and `upgrade-insecure-requests` (deploy, at the TLS edge; `HSTS_SECONDS` is 0 in
