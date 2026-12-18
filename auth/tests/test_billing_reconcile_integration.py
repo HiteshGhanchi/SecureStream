@@ -285,13 +285,17 @@ async def test_a_repair_that_did_not_apply_is_reported_and_tried_again_on_the_ne
     reader = DictReader()
     reader.put(data, T0 + timedelta(hours=1))
 
-    first = await reconcile(db, reader, apply=True)
-    second = await reconcile(db, reader, apply=True)
+    now = datetime.now(UTC)
+    first = await reconcile(db, reader, apply=True, now=now)
+    too_soon = await reconcile(db, reader, apply=True, now=now + timedelta(hours=1))
+    second = await reconcile(db, reader, apply=True, now=now + timedelta(days=1))
 
     assert [a["outcome"] for a in first.failed] == ["unmatched"]
     assert first.applied == []
     assert first.needs_attention
-    # Not "duplicate": the same snapshot is tried again under a new attempt id.
+    # Not tried again within the hour (it would only add rows), and still reported.
+    assert [a["outcome"] for a in too_soon.failed] == ["duplicate"]
+    # A day later it is tried again, under a new attempt id, not "duplicate" for ever.
     assert [a["outcome"] for a in second.failed] == ["unmatched"]
     ids = (
         await db.scalars(
@@ -299,3 +303,17 @@ async def test_a_repair_that_did_not_apply_is_reported_and_tried_again_on_the_ne
         )
     ).all()
     assert len(ids) == 2 and any(i.endswith("_r1") for i in ids)
+    assert second.unmatched_webhooks == 0  # reconcile's own attempts are not lost provider webhooks
+
+
+async def test_a_subscription_that_cannot_be_read_is_not_reported_as_missing(db):
+    sub_id = "sub_reconcile0000000000000010"
+    await subscribed(db, "unreadable.com", sub_id, T0)
+    reader = DictReader()
+    reader.unparseable = [sub_id]  # the provider has it, but its data could not be read
+
+    report = await reconcile(db, reader, apply=True)
+
+    assert report.unparseable == [sub_id]
+    assert report.remote_missing == []
+    assert report.needs_attention

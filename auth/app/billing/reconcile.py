@@ -34,7 +34,8 @@ CHECKOUT_MIN_AGE = timedelta(minutes=10)
 CHECKOUT_MAX_AGE = timedelta(days=7)
 UNMATCHED_LOOKBACK = timedelta(days=7)
 # Outcomes of an earlier repair attempt that justify trying the same snapshot again.
-RETRYABLE_OUTCOMES = ("unmatched", "ignored")
+# A repair that did not apply is tried again after this long (not on every run: each try is a stored row).
+RETRY_AFTER = timedelta(hours=20)
 PAID_TRANSACTION_STATUSES = ("completed", "paid")
 # Statuses that keep a paid plan (billing_service.ENTITLED_STATUSES).
 LIVE_STATUSES = ("trialing", "active", "past_due")
@@ -200,21 +201,25 @@ def synthetic_envelope(remote: RemoteSubscription, attempt: int = 0) -> WebhookE
     )
 
 
-async def _envelope_for(db: AsyncSession, remote: RemoteSubscription) -> WebhookEnvelope:
+async def _envelope_for(db: AsyncSession, remote: RemoteSubscription, now: datetime) -> WebhookEnvelope:
     """The snapshot's event, with a new attempt number when every earlier try for it was recorded
     but did not apply (for example unmatched because a price was not configured yet). Without this,
     such a repair would be a "duplicate" for ever."""
     base = synthetic_envelope(remote)
-    outcomes = (
-        await db.scalars(
-            select(BillingWebhookEvent.outcome).where(
+    attempts = (
+        await db.execute(
+            select(BillingWebhookEvent.outcome, BillingWebhookEvent.received_at).where(
                 BillingWebhookEvent.event_id.like(f"{base.event_id}%"),
             )
         )
     ).all()
-    if outcomes and all(outcome in RETRYABLE_OUTCOMES for outcome in outcomes):
-        return synthetic_envelope(remote, attempt=len(outcomes))
-    return base
+    # Nothing tried yet, or one try already applied: the base id (a duplicate is the right answer).
+    if not attempts or any(outcome == "applied" for outcome, _ in attempts):
+        return base
+    # Every earlier try failed (unmatched, ignored or stale): try again, but at most once per RETRY_AFTER.
+    if max(received for _, received in attempts) > now - RETRY_AFTER:
+        return base
+    return synthetic_envelope(remote, attempt=len(attempts))
 
 
 async def reconcile(
@@ -253,6 +258,8 @@ async def reconcile(
     for local in local_rows:
         remote = remote_by_id.get(local.provider_subscription_id)
         if remote is None:
+            if local.provider_subscription_id in report.unparseable:
+                continue  # it exists at the provider; we just cannot read it
             report.remote_missing.append(local.provider_subscription_id)
             continue
         item = remote.snapshot.items[0].price
@@ -289,12 +296,13 @@ async def reconcile(
         report.unparseable.extend(getattr(reader, "unparseable", []))
         remote = fetched.get(transaction.subscription_id)
         if remote is None:
-            report.remote_missing.append(transaction.subscription_id)
+            if transaction.subscription_id not in report.unparseable:
+                report.remote_missing.append(transaction.subscription_id)
             continue
         to_apply.append((remote, "missed_created", ["subscription"]))
 
     for remote, reason, fields in to_apply:
-        envelope = await _envelope_for(db, remote)
+        envelope = await _envelope_for(db, remote, moment)
         payload = {**envelope.model_dump(mode="json"), "source": "reconcile"}
         outcome = await billing_service.apply_webhook(db, envelope, payload)
         entry = {"subscription": remote.id, "reason": reason, "fields": fields, "outcome": outcome}
@@ -342,6 +350,8 @@ async def reconcile(
             .select_from(BillingWebhookEvent)
             .where(
                 BillingWebhookEvent.outcome == "unmatched",
+                # Real provider webhooks only, not reconcile's own repair attempts.
+                ~BillingWebhookEvent.event_id.like("rcn\\_%", escape="\\"),
                 BillingWebhookEvent.received_at >= moment - UNMATCHED_LOOKBACK,
             )
         )
