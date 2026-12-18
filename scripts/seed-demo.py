@@ -10,6 +10,8 @@ them, waits until they are transcoded, and shares one with an outside address. E
 the gateway, so it exercises the same path as a user. It can be run again: videos whose title already
 exists for that owner are skipped.
 
+It works against the local stacks only (the demo identity provider's redirect addresses are localhost).
+
 Needs: the stack running with the two demo companies (the dev stack seeds them; for the production
 stack run `make prod-seed`, which creates them first), and ffmpeg on this machine. Standard library only.
 Dev data only: the passwords below are the demo realms' published ones.
@@ -66,7 +68,8 @@ class LocalhostJar(http.cookiejar.CookieJar):
     """Browsers send `Secure` cookies to http://localhost; the standard jar does not, so it is told to."""
 
     def set_cookie(self, cookie: http.cookiejar.Cookie) -> None:
-        cookie.secure = False
+        if cookie.domain.removesuffix(".local") in ("localhost", "127.0.0.1"):
+            cookie.secure = False
         super().set_cookie(cookie)
 
 
@@ -112,6 +115,27 @@ def sign_in(email: str) -> str:
     if status != 200 or "access_token" not in body:
         fail(f"{email}: no session after sign-in (status {status}): {body[:120]}")
     return json.loads(body)["access_token"]
+
+
+class Session:
+    """An access token that is renewed (a new sign-in) when the API says it expired: they last 10 minutes."""
+
+    def __init__(self, email: str) -> None:
+        self.email = email
+        self.token = sign_in(email)
+
+    def call(self, method: str, path: str, payload: dict | None = None) -> tuple[int, dict]:
+        status, body = api(self.token, method, path, payload)
+        if status == 401:
+            self.token = sign_in(self.email)
+            status, body = api(self.token, method, path, payload)
+        return status, body
+
+    def expect(self, ok: tuple[int, ...], method: str, path: str, payload: dict | None = None) -> dict:
+        status, body = self.call(method, path, payload)
+        if status not in ok:
+            fail(f"{method} {path} answered {status}: {body.get('detail')}")
+        return body
 
 
 def api(token: str, method: str, path: str, payload: dict | None = None) -> tuple[int, dict]:
@@ -168,54 +192,52 @@ def post_file(upload: dict, path: str, content_type: str) -> None:
 def seed_company(company: dict, workdir: str) -> None:
     owner = company["owner"]
     say(f"==> {owner}")
-    token = sign_in(owner)
+    session = Session(owner)
 
-    _, listing = api(token, "GET", "/api/media/videos?uploader=me&limit=100")
-    existing = {item["title"]: item for item in listing.get("items", [])}
+    listing = session.expect((200,), "GET", "/api/media/videos?uploader=me&limit=100")
+    existing = {item["title"]: item for item in listing["items"]}
     created: list[dict] = []
     for title, description, source, seconds in company["videos"]:
-        if title in existing:
+        found = existing.get(title)
+        if found and found["status"] in ("pending_upload", "failed"):
+            # A run that stopped half-way, or a failed transcode: start that video over.
+            say(f"    {title}: was {found['status']}, uploading again")
+            session.expect((204,), "DELETE", f"/api/media/videos/{found['id']}")
+            found = None
+        if found:
             say(f"    {title}: already there")
-            created.append(existing[title])
+            created.append(found)
             continue
         path = os.path.join(workdir, f"{source}.mp4")
         make_video(source, seconds, path)
-        size = os.path.getsize(path)
-        status, started = api(
-            token, "POST", "/api/media/videos/uploads",
-            {"filename": f"{source}.mp4", "contentType": "video/mp4", "sizeBytes": size, "title": title, "description": description},
+        started = session.expect(
+            (201,), "POST", "/api/media/videos/uploads",
+            {"filename": f"{source}.mp4", "contentType": "video/mp4", "sizeBytes": os.path.getsize(path), "title": title, "description": description},
         )  # fmt: skip
-        if status != 201:
-            fail(f"{title}: upload was refused ({status}): {started.get('detail')}")
         post_file(started["upload"], path, "video/mp4")
-        status, done = api(token, "POST", f"/api/media/videos/{started['video']['id']}/upload-complete")
-        if status != 200:
-            fail(f"{title}: upload-complete answered {status}: {done.get('detail')}")
+        done = session.expect((200,), "POST", f"/api/media/videos/{started['video']['id']}/upload-complete")
         say(f"    {title}: uploaded, transcoding")
         created.append(done["video"])
 
     for video in created:
         deadline = time.time() + 300
         while time.time() < deadline:
-            _, current = api(token, "GET", f"/api/media/videos/{video['id']}")
-            state = current.get("video", {}).get("status")
-            if state == "ready":
+            current = session.expect((200,), "GET", f"/api/media/videos/{video['id']}")["video"]
+            if current["status"] == "ready":
                 say(f"    {video['title']}: ready")
                 break
-            if state == "failed":
-                fail(f"{video['title']}: transcoding failed: {current['video'].get('failure_reason')}")
+            if current["status"] == "failed":
+                fail(f"{video['title']}: transcoding failed: {current.get('failure_reason')}")
             time.sleep(3)
         else:
             fail(f"{video['title']}: not ready after 5 minutes (is video-processor running?)")
 
     first = created[0]
-    _, shares = api(token, "GET", f"/api/media/videos/{first['id']}/shares")
-    if any(s["recipient_email"] == company["share_with"] for s in shares.get("shares", [])):
+    shares = session.expect((200,), "GET", f"/api/media/videos/{first['id']}/shares")
+    if any(s["recipient_email"] == company["share_with"] for s in shares["shares"]):
         say(f"    {first['title']}: already shared with {company['share_with']}")
     else:
-        status, body = api(token, "POST", f"/api/media/videos/{first['id']}/shares", {"emails": [company["share_with"]], "max_views": 5})
-        if status != 201:
-            fail(f"sharing answered {status}: {body.get('detail')}")
+        session.expect((201,), "POST", f"/api/media/videos/{first['id']}/shares", {"emails": [company["share_with"]], "max_views": 5})
         say(f"    {first['title']}: shared with {company['share_with']} (the link is in the mail inbox, http://localhost:8025)")
 
 
