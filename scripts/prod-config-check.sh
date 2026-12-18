@@ -34,8 +34,14 @@ check_absent 'GENERATE_DEV_SIGNING_KEY' "the dev signing key generator"
 check_absent 'COOKIE_SECURE: "false"' "insecure cookies"
 check_absent 'source: \./(auth|api-gateway)$' "a source mount"
 # SECRETS_ACTIVE_KEK only names a key and PADDLE_CLIENT_TOKEN is public by design. Keycloak (KC_*) is the stand-in tenant IdP and keeps its dev admin login; it is not deployed.
-if grep -vE '^ +(KC_|SECRETS_ACTIVE_KEK:|PADDLE_CLIENT_TOKEN:)' <<< "$prod_config" | grep -qE '[A-Z_]*(PASSWORD|SECRET|KEY|KEKS|TOKEN|DATABASE_URL|REDIS_URL)[A-Z_]*: [^/ ]'; then
+if grep -vE '^ +(KC_|SECRETS_ACTIVE_KEK:|PADDLE_CLIENT_TOKEN:)' <<< "$prod_config" | grep -qE '[A-Z0-9_]*(PASSWORD|SECRET|KEY|KEKS|TOKEN|DATABASE_URL|REDIS_URL)[A-Z0-9_]*: [^/ ]'; then
   echo "docker-compose.prod.yml contains an inline secret"
+  fail=1
+fi
+
+# A password inside a URL under any name (smtp://user:pass@host, postgres://user:pass@host).
+if grep -vE '^ +KC_' <<< "$prod_config" | grep -qE '://[^/@ :]+:[^/@ ]+@'; then
+  echo "docker-compose.prod.yml contains a password inside a URL"
   fail=1
 fi
 
