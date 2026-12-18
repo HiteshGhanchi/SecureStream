@@ -59,11 +59,10 @@ for w in "${writers[@]}"; do
 done
 if [[ ${#running[@]} -gt 0 ]]; then
   echo "stopping ${running[*]}"
+  # Start them again whatever happens below: a failed restore must not leave the stack half down.
+  trap '$COMPOSE start "${running[@]}" || echo "could not restart ${running[*]}; start them by hand"' EXIT
   $COMPOSE stop "${running[@]}"
 fi
 live=$($COMPOSE exec -T "$svc" sh -c 'echo "$POSTGRES_DB"')
 restore_into "$live"
 echo "restored $file over $live"
-if [[ ${#running[@]} -gt 0 ]]; then
-  $COMPOSE start "${running[@]}"
-fi
