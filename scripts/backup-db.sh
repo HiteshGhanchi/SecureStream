@@ -13,10 +13,16 @@ cd "$(dirname "$0")/.."
 COMPOSE="${COMPOSE:-docker compose}"
 BACKUP_DIR="${BACKUP_DIR:-backups}"
 BACKUP_KEEP="${BACKUP_KEEP:-7}"
+[[ "$BACKUP_KEEP" =~ ^[1-9][0-9]*$ ]] || { echo "BACKUP_KEEP must be a number of at least 1"; exit 2; }
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-out="$BACKUP_DIR/$stamp"
+final="$BACKUP_DIR/$stamp"
+# Written under a hidden name and renamed at the end, so a failed run never leaves a folder that
+# looks like a backup (and never counts towards retention).
+tmp="$BACKUP_DIR/.tmp-$stamp"
+out="$tmp"
 mkdir -p "$out"
 chmod 700 "$BACKUP_DIR" "$out"
+trap 'rm -rf -- "$tmp"' EXIT
 
 declare -A SERVICES=([auth]=auth-postgres [media]=media-postgres)
 {
@@ -36,6 +42,8 @@ for name in auth media; do
 done
 
 (cd "$out" && sha256sum auth.dump media.dump > SHA256SUMS)
+mv -- "$out" "$final"
+out="$final"
 echo "backup written to $out"
 cat "$out/manifest.txt"
 

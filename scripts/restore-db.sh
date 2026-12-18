@@ -33,6 +33,8 @@ COMPOSE="${COMPOSE:-docker compose}"
 dir="$(dirname "$file")"
 if [[ -f "$dir/SHA256SUMS" ]]; then
   (cd "$dir" && grep " $(basename "$file")\$" SHA256SUMS | sha256sum -c --quiet -) || { echo "checksum mismatch: $file"; exit 1; }
+elif [[ "${NO_VERIFY:-}" != yes ]]; then
+  echo "no SHA256SUMS next to $file: the backup may be incomplete (NO_VERIFY=yes restores it anyway)"; exit 1
 fi
 
 case "$(basename "$file")" in
