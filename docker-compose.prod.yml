@@ -238,6 +238,8 @@ services:
       context: ./auth
       target: runtime
     command: ["python", "-m", "app.jobs.reconcile_billing", "--apply", "--interval", "21600"]
+    # A run against Paddle makes many calls of up to 4 s; let the one in progress finish.
+    stop_grace_period: 60s
     environment: *auth-env
     secrets: *auth-secrets
     depends_on:

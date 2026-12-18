@@ -175,12 +175,23 @@ services:
     command:
       - |
         set -e
-        existing=$$(echo "s3.bucket.list" | weed shell -master=object-storage:9333)
+        # SeaweedFS can answer "Not current leader" for a few seconds after its first start, and
+        # weed shell prints that as "error: ..." without a clear exit code: retry until it does not.
+        shell() {
+          n=0
+          until out=$$(echo "$$1" | weed shell -master=object-storage:9333 2>&1) && ! echo "$$out" | grep -q '^error:'; do
+            n=$$((n + 1))
+            if [ "$$n" -ge 30 ]; then echo "$$out"; return 1; fi
+            sleep 2
+          done
+          echo "$$out"
+        }
+        existing=$$(shell s3.bucket.list)
         for b in securestream-raw securestream-media; do
           if echo "$$existing" | grep -qw "$$b"; then
             echo "bucket $$b already exists"
           else
-            echo "s3.bucket.create -name $$b" | weed shell -master=object-storage:9333
+            shell "s3.bucket.create -name $$b"
           fi
         done
     depends_on:
