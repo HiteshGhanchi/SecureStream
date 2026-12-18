@@ -410,8 +410,9 @@ These steps are not yet run end to end against a real Paddle sandbox account. Th
 
 ### Known gaps
 
-- **No reconciliation job yet.** Paddle recommends one, to repair state after a missed webhook. It
-  is planned for F13, and it must exist before live payments.
+- **The reconciliation job has never run against Paddle's sandbox.** It is built (`make billing-reconcile`
+  runs a dry run in dev; the prod stack runs it every 6 hours). The design, and what the simulated
+  provider can and cannot detect, is in [ADR 0014](../docs/adr/0014-billing-reconciliation.md).
 - **No webhook source allowlist.** The endpoint accepts any caller that presents a valid signature.
 - **Webhook payloads are kept without a retention limit.** They hold Paddle ids and amounts.
 - **Only the sandbox is supported.** See [`docs/PADDLE_GO_LIVE.md`](../docs/PADDLE_GO_LIVE.md) for what live needs.
