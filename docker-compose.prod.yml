@@ -81,12 +81,16 @@ services:
   # Stand-in for a tenant's identity provider (the seeded companies' realms). Not deployed.
   keycloak:
     extends: { file: docker-compose.yml, service: keycloak }
+    # Loopback only, whatever BIND_HOST says: it keeps its dev admin login.
+    ports: !override ["127.0.0.1:8080:8080"]
     restart: unless-stopped
     logging: *logging
 
   # Stand-in for an SMTP relay; its inbox (localhost:8025) shows the invitations and one-time codes.
   mailpit:
     extends: { file: docker-compose.yml, service: mailpit }
+    # Loopback only, whatever BIND_HOST says: its inbox holds one-time login codes and invitations.
+    ports: !override ["127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"]
     restart: unless-stopped
     logging: *logging
 

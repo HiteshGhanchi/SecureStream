@@ -57,5 +57,14 @@ for svc in auth-postgres media-postgres redis kafka; do
   fi
 done
 
+# The stand-ins (dev admin login, an inbox with login codes) are loopback only, even with BIND_HOST=0.0.0.0.
+for svc in keycloak mailpit; do
+  if ! BIND_HOST=0.0.0.0 docker compose -f docker-compose.prod.yml config --format json \
+    | python3 -c "import json,sys; s=json.load(sys.stdin)['services']['$svc']; sys.exit(0 if all(p['host_ip'] == '127.0.0.1' for p in s.get('ports', [])) else 1)"; then
+    echo "$svc is published beyond loopback"
+    fail=1
+  fi
+done
+
 if [[ $fail -ne 0 ]]; then exit 1; fi
 echo "docker-compose.prod.yml: ok"
