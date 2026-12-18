@@ -5,8 +5,15 @@ import { readFileSync } from "node:fs";
 import { defineConfig } from "prisma/config";
 
 // The production stack passes the URL as a file (DATABASE_URL_FILE, see src/file-env.ts).
+// Like the services, it refuses to guess when both are set.
 const fileUrl = process.env["DATABASE_URL_FILE"];
+if (fileUrl && process.env["DATABASE_URL"]) {
+  throw new Error("both DATABASE_URL and DATABASE_URL_FILE are set; use one");
+}
 const databaseUrl = fileUrl ? readFileSync(fileUrl, "utf8").replace(/\r?\n$/, "") : process.env["DATABASE_URL"];
+if (fileUrl && !databaseUrl) {
+  throw new Error("DATABASE_URL_FILE: " + fileUrl + " is empty");
+}
 
 export default defineConfig({
   schema: "prisma/schema.prisma",
